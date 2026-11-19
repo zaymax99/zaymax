@@ -1,0 +1,49 @@
+{
+  "verifiedAt": "2026-09-28T23:37:22.668Z",
+  "appId": "6802030763",
+  "appStoreVersionId": "c4e05696-3448-40fd-a460-adddffcd50cc",
+  "version": "1.0.3",
+  "build": "33",
+  "status": "PREPARE_FOR_SUBMISSION",
+  "releaseType": "MANUAL",
+  "setId": "d2adf7a0-97ca-42e0-b632-af1ba156ec17",
+  "locale": "de-DE",
+  "displayType": "APP_IPHONE_65",
+  "dimensions": { "width": 1242, "height": 2688 },
+  "colorFormat": "8-bit RGB PNG without alpha",
+  "screenshots": [
+    {
+      "file": "de-DE/APP_IPHONE_65/01-dein-training.png",
+      "id": "c8c91077-1844-45a7-b2ad-9523bf564935",
+      "bytes": 1026612,
+      "md5": "b1660a2eea13f2af5950a1867430be8d",
+      "state": "COMPLETE"
+    },
+    {
+      "file": "de-DE/APP_IPHONE_65/02-jeder-satz.png",
+      "id": "0213418f-a1ed-4e31-8c7b-e030b7f57181",
+      "bytes": 988172,
+      "md5": "ffd35c0a783f30f534c20acd27555d42",
+      "state": "COMPLETE"
+    },
+    {
+      "file": "de-DE/APP_IPHONE_65/03-dein-fortschritt.png",
+      "id": "1a75578f-4744-4106-838b-6eae5eae07bb",
+      "bytes": 937086,
+      "md5": "3f8811a6a351eb81f77dda8007626ae2",
+      "state": "COMPLETE"
+    },
+    {
+      "file": "de-DE/APP_IPHONE_65/04-dein-tagebuch.png",
+      "id": "74d1d2b3-a0fd-4507-9767-bbf2046f6d69",
+      "bytes": 1143320,
+      "md5": "4d717006f9b3a1b15ebe0cc15ad9205d",
+      "state": "COMPLETE"
+    }
+  ],
+  "orderVerified": true,
+  "liveScreenshotsUnchanged": true,
+  "otherLocalesNotModified": true,
+  "submittedForReview": false,
+  "published": false
+}

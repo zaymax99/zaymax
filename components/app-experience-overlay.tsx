@@ -2,17 +2,16 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "expo-router";
 import {
-  Alert,
   AppState,
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { Alert } from "@/lib/app-alert";
 import Animated, {
   FadeInDown,
   useAnimatedStyle,
@@ -26,8 +25,10 @@ import Animated, {
 import { GlassMaterial } from "@/components/glass-material";
 import { ProfileForm } from "@/components/profile-form";
 import { KeyboardDismissButton } from "@/components/keyboard-dismiss-button";
+import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useColors } from "@/hooks/use-colors";
+import { useGlassPreferences } from "@/lib/glass-preferences";
 import { hapticSuccess, hapticTap, hapticWarning } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
 import {
@@ -37,6 +38,12 @@ import {
   saveProfile,
   type UserProfile,
 } from "@/lib/profile";
+import {
+  getProfileGeneration,
+  isProfileGenerationCurrent,
+  runProfileTask,
+  subscribeToProfileReplacement,
+} from "@/lib/profile-tasks";
 import { loadActiveSession, loadWorkouts } from "@/lib/workouts";
 
 const CONFETTI_COLORS = [
@@ -48,6 +55,7 @@ const CONFETTI_COLORS = [
 
 export function AppExperienceOverlay() {
   const colors = useColors("dark");
+  const { reduceMotion } = useGlassPreferences();
   const { t } = useLanguage();
   const pathname = usePathname();
   const isActiveWorkout = pathname.startsWith("/workout/active/");
@@ -55,42 +63,90 @@ export function AppExperienceOverlay() {
   isActiveWorkoutRef.current = isActiveWorkout;
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const onboardingVisibleRef = useRef(showOnboarding);
+  onboardingVisibleRef.current = showOnboarding;
   const [showBirthday, setShowBirthday] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
   const profileSaveRef = useRef(false);
   const birthdayCheckRef = useRef(false);
+  const profileGeneration = useRef(getProfileGeneration());
+  const onboardingGeneration = useRef(getProfileGeneration());
 
-  const maybeOpenBirthday = useCallback(async (nextProfile: UserProfile) => {
-    if (isActiveWorkoutRef.current) return;
-    if (!isBirthdayToday(nextProfile.birthDate)) return;
-    if (birthdayCheckRef.current) return;
-    birthdayCheckRef.current = true;
-    try {
-      const token = `${new Date().getFullYear()}-${nextProfile.birthDate}`;
-      const lastToken = await AsyncStorage.getItem(BIRTHDAY_CELEBRATION_KEY);
-      if (lastToken === token) return;
-      await AsyncStorage.setItem(BIRTHDAY_CELEBRATION_KEY, token);
-      hapticSuccess();
-      setShowBirthday(true);
-    } catch {
-      // A celebration must never block normal app use.
-    } finally {
-      birthdayCheckRef.current = false;
-    }
-  }, []);
+  const maybeOpenBirthday = useCallback(
+    async (nextProfile: UserProfile, dataGeneration: number) => {
+      if (isActiveWorkoutRef.current) return;
+      if (!isProfileGenerationCurrent(dataGeneration)) return;
+      const checkedAt = new Date();
+      if (!isBirthdayToday(nextProfile.birthDate, checkedAt)) return;
+      if (birthdayCheckRef.current) return;
+      birthdayCheckRef.current = true;
+      const token = `${checkedAt.getFullYear()}-${nextProfile.birthDate}`;
+      const stillEligible = () => {
+        const now = new Date();
+        return (
+          isProfileGenerationCurrent(dataGeneration) &&
+          !isActiveWorkoutRef.current &&
+          now.getFullYear() === checkedAt.getFullYear() &&
+          isBirthdayToday(nextProfile.birthDate, now)
+        );
+      };
+      try {
+        const claimed = await runProfileTask(
+          async () => {
+            const lastToken = await AsyncStorage.getItem(
+              BIRTHDAY_CELEBRATION_KEY,
+            );
+            // The queued read may finish after midnight or after starting a
+            // workout. Do not consume a greeting that cannot be shown now.
+            if (lastToken === token || !stillEligible()) return false;
+            await AsyncStorage.setItem(BIRTHDAY_CELEBRATION_KEY, token);
+            return true;
+          },
+          { generation: dataGeneration },
+        );
+        if (!claimed) return;
+        if (!stillEligible()) {
+          // A route/day change can also happen during the write itself. Release
+          // only this invisible claim, never a reset/import or someone else's.
+          await runProfileTask(
+            async () => {
+              if (
+                (await AsyncStorage.getItem(BIRTHDAY_CELEBRATION_KEY)) === token
+              )
+                await AsyncStorage.removeItem(BIRTHDAY_CELEBRATION_KEY);
+            },
+            { generation: dataGeneration },
+          );
+          return;
+        }
+        hapticSuccess();
+        setShowBirthday(true);
+      } catch {
+        // A celebration must never block normal app use.
+      } finally {
+        birthdayCheckRef.current = false;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
+    const dataGeneration = getProfileGeneration();
     void Promise.all([loadProfile(), loadActiveSession(), loadWorkouts()])
       .then(async ([loaded, activeSession, workouts]) => {
+        if (!isProfileGenerationCurrent(dataGeneration)) return;
+        profileGeneration.current = dataGeneration;
         setProfile(loaded);
         const hasValidActiveWorkout = workouts.some(
           (workout) => workout.id === activeSession?.workoutId,
         );
         if (hasValidActiveWorkout || isActiveWorkoutRef.current) return;
         if (!loaded.onboardingCompleted) {
+          onboardingGeneration.current = dataGeneration;
           setShowOnboarding(true);
           return;
         }
-        await maybeOpenBirthday(loaded);
+        await maybeOpenBirthday(loaded, dataGeneration);
       })
       .catch(() => {
         // Leave overlays closed if profile storage cannot be read.
@@ -108,15 +164,32 @@ export function AppExperienceOverlay() {
       setShowOnboarding(true);
       return;
     }
-    void maybeOpenBirthday(profile);
+    void maybeOpenBirthday(profile, profileGeneration.current);
   }, [isActiveWorkout, maybeOpenBirthday, profile]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return;
+      if (
+        state !== "active" ||
+        onboardingVisibleRef.current ||
+        profileSaveRef.current
+      )
+        return;
+      const dataGeneration = getProfileGeneration();
       void loadProfile()
         .then((loaded) => {
-          if (loaded.onboardingCompleted) void maybeOpenBirthday(loaded);
+          // ProfileForm resets its draft when this object changes. Returning
+          // from another app must not replace an open or saving onboarding form.
+          if (
+            !isProfileGenerationCurrent(dataGeneration) ||
+            onboardingVisibleRef.current ||
+            profileSaveRef.current
+          )
+            return;
+          profileGeneration.current = dataGeneration;
+          setProfile(loaded);
+          if (loaded.onboardingCompleted)
+            void maybeOpenBirthday(loaded, dataGeneration);
         })
         .catch(() => {
           // App resume must remain usable even if profile storage is unavailable.
@@ -125,36 +198,98 @@ export function AppExperienceOverlay() {
     return () => subscription.remove();
   }, [maybeOpenBirthday]);
 
+  useEffect(
+    () =>
+      subscribeToProfileReplacement((dataGeneration) => {
+        // This overlay lives outside the navigation stack, so reset/import does
+        // not remount it. Close old overlays and load the authoritative profile.
+        setShowBirthday(false);
+        void loadProfile()
+          .then((loaded) => {
+            if (!isProfileGenerationCurrent(dataGeneration)) return;
+            profileGeneration.current = dataGeneration;
+            onboardingGeneration.current = dataGeneration;
+            setProfile(loaded);
+            if (isActiveWorkoutRef.current) {
+              setShowOnboarding(false);
+              return;
+            }
+            setShowOnboarding(!loaded.onboardingCompleted);
+            if (loaded.onboardingCompleted)
+              void maybeOpenBirthday(loaded, dataGeneration);
+          })
+          .catch(() => {
+            // Keep the app usable if local storage is temporarily unavailable.
+          });
+      }),
+    [maybeOpenBirthday],
+  );
+
   async function completeOnboarding(
     values: Pick<UserProfile, "weightKg" | "heightCm" | "birthDate">,
   ) {
     if (profileSaveRef.current) return;
     profileSaveRef.current = true;
+    setProfileSaving(true);
     try {
-      const next = await saveProfile({
-        ...profile,
-        ...values,
-        onboardingCompleted: true,
-      });
+      const saveGeneration = onboardingGeneration.current;
+      const next = await saveProfile(
+        {
+          ...profile,
+          ...values,
+          onboardingCompleted: true,
+        },
+        saveGeneration,
+      );
+      if (!next) {
+        const dataGeneration = getProfileGeneration();
+        const replacement = await loadProfile();
+        if (!isProfileGenerationCurrent(dataGeneration)) return;
+        profileGeneration.current = dataGeneration;
+        onboardingGeneration.current = dataGeneration;
+        setProfile(replacement);
+        setShowOnboarding(!replacement.onboardingCompleted);
+        return;
+      }
+      if (!isProfileGenerationCurrent(saveGeneration)) return;
+      profileGeneration.current = saveGeneration;
       setProfile(next);
       setShowOnboarding(false);
       hapticSuccess();
-      await maybeOpenBirthday(next);
+      await maybeOpenBirthday(next, saveGeneration);
     } catch {
       showProfileSaveError();
     } finally {
       profileSaveRef.current = false;
+      setProfileSaving(false);
     }
   }
 
   async function skipOnboarding() {
     if (profileSaveRef.current) return;
     profileSaveRef.current = true;
+    setProfileSaving(true);
     try {
-      const next = await saveProfile({
-        ...profile,
-        onboardingCompleted: true,
-      });
+      const saveGeneration = onboardingGeneration.current;
+      const next = await saveProfile(
+        {
+          ...profile,
+          onboardingCompleted: true,
+        },
+        saveGeneration,
+      );
+      if (!next) {
+        const dataGeneration = getProfileGeneration();
+        const replacement = await loadProfile();
+        if (!isProfileGenerationCurrent(dataGeneration)) return;
+        profileGeneration.current = dataGeneration;
+        onboardingGeneration.current = dataGeneration;
+        setProfile(replacement);
+        setShowOnboarding(!replacement.onboardingCompleted);
+        return;
+      }
+      if (!isProfileGenerationCurrent(saveGeneration)) return;
+      profileGeneration.current = saveGeneration;
       setProfile(next);
       setShowOnboarding(false);
       hapticTap();
@@ -162,6 +297,7 @@ export function AppExperienceOverlay() {
       showProfileSaveError();
     } finally {
       profileSaveRef.current = false;
+      setProfileSaving(false);
     }
   }
 
@@ -182,7 +318,7 @@ export function AppExperienceOverlay() {
       <Modal
         visible={showOnboarding}
         transparent
-        animationType="fade"
+        animationType={reduceMotion ? "none" : "fade"}
         onRequestClose={() => void skipOnboarding()}
       >
         <KeyboardAvoidingView
@@ -196,7 +332,11 @@ export function AppExperienceOverlay() {
             contentContainerStyle={styles.onboardingScrollContent}
           >
             <Animated.View
-              entering={FadeInDown.duration(280)}
+              entering={
+                reduceMotion
+                  ? undefined
+                  : FadeInDown.duration(ZAYMAX_DESIGN.motion.standard)
+              }
               style={[
                 styles.onboardingCard,
                 {
@@ -216,8 +356,7 @@ export function AppExperienceOverlay() {
                 <Text
                   style={{
                     color: colors.background,
-                    fontSize: 10,
-                    fontWeight: "900",
+                    ...ZAYMAX_DESIGN.typography.eyebrow,
                   }}
                 >
                   {t("ZAYMAX START", "ZAYMAX START", "START ZAYMAX")}
@@ -237,13 +376,15 @@ export function AppExperienceOverlay() {
               <ProfileForm
                 initialProfile={profile ?? undefined}
                 submitLabel={t("Profil speichern", "Save profile")}
-                onSubmit={(values) => void completeOnboarding(values)}
+                onSubmit={completeOnboarding}
               />
-              <Pressable
+              <MotionPressable
                 accessibilityLabel={t(
                   "Onboarding überspringen",
                   "Skip onboarding",
                 )}
+                accessibilityState={{ disabled: profileSaving }}
+                disabled={profileSaving}
                 onPress={() => void skipOnboarding()}
                 style={({ pressed }) => ({
                   minHeight: 44,
@@ -251,13 +392,19 @@ export function AppExperienceOverlay() {
                   alignItems: "center",
                   justifyContent: "center",
                   borderRadius: ZAYMAX_DESIGN.radius.round,
-                  opacity: pressed ? 0.55 : 1,
+                  borderCurve: "continuous",
+                  opacity: profileSaving ? 0.45 : pressed ? 0.55 : 1,
                 })}
               >
-                <Text style={{ color: colors.muted, fontWeight: "700" }}>
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    color: colors.muted,
+                  }}
+                >
                   {t("Jetzt überspringen", "Skip for now")}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             </Animated.View>
           </ScrollView>
           <KeyboardDismissButton />
@@ -267,7 +414,7 @@ export function AppExperienceOverlay() {
       <Modal
         visible={showBirthday}
         transparent
-        animationType="fade"
+        animationType={reduceMotion ? "none" : "fade"}
         onRequestClose={() => setShowBirthday(false)}
       >
         <View
@@ -276,89 +423,109 @@ export function AppExperienceOverlay() {
             { backgroundColor: ZAYMAX_DESIGN.colors.overlay },
           ]}
         >
-          <BirthdayEffects />
-          <Animated.View
-            entering={FadeInDown.springify().damping(15)}
-            style={[
-              styles.birthdayCard,
-              { position: "relative", overflow: "hidden" },
-            ]}
+          <BirthdayEffects animated={!reduceMotion} />
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            style={styles.birthdayScroll}
+            contentContainerStyle={styles.birthdayScrollContent}
           >
-            <GlassMaterial
-              raised
-              intensity={34}
-              radius={ZAYMAX_DESIGN.radius.hero}
-            />
-            <Text style={styles.birthdayEmoji}>✦</Text>
-            <Text style={styles.birthdayEyebrow}>
-              {t(
-                "ZAYMAX FEIERT DICH",
-                "ZAYMAX CELEBRATES YOU",
-                "ZAYMAX ŚWIĘTUJE Z TOBĄ",
-              )}
-            </Text>
-            <Text style={styles.birthdayTitle}>
-              {t("Alles Gute zum Geburtstag", "Happy Birthday")}
-            </Text>
-            <Text style={styles.birthdayWish}>
-              {t("wünscht dir Zaymax", "from everyone at Zaymax")}
-            </Text>
-            <Pressable
-              accessibilityLabel={t(
-                "Geburtstagsgruß schließen",
-                "Close birthday greeting",
-              )}
-              onPress={() => {
-                hapticSuccess();
-                setShowBirthday(false);
-              }}
-              style={({ pressed }) => ({
-                minHeight: 50,
-                marginTop: 24,
-                alignItems: "center",
-                justifyContent: "center",
-                borderRadius: ZAYMAX_DESIGN.radius.round,
-                backgroundColor: ZAYMAX_DESIGN.colors.action,
-                paddingHorizontal: 28,
-                opacity: pressed ? 0.78 : 1,
-              })}
+            <Animated.View
+              entering={
+                reduceMotion
+                  ? undefined
+                  : FadeInDown.duration(ZAYMAX_DESIGN.motion.standard)
+              }
+              style={[
+                styles.birthdayCard,
+                { position: "relative", overflow: "hidden" },
+              ]}
             >
-              <Text
-                style={{
-                  color: ZAYMAX_DESIGN.colors.background,
-                  fontWeight: "900",
-                  letterSpacing: 0.8,
-                }}
-              >
-                {t("FEIERN", "CELEBRATE")}
+              <GlassMaterial
+                raised
+                intensity={34}
+                radius={ZAYMAX_DESIGN.radius.hero}
+              />
+              <Text style={styles.birthdayEmoji}>✦</Text>
+              <Text style={styles.birthdayEyebrow}>
+                {t(
+                  "ZAYMAX FEIERT DICH",
+                  "ZAYMAX CELEBRATES YOU",
+                  "ZAYMAX ŚWIĘTUJE Z TOBĄ",
+                )}
               </Text>
-            </Pressable>
-          </Animated.View>
+              <Text style={styles.birthdayTitle}>
+                {t("Alles Gute zum Geburtstag", "Happy Birthday")}
+              </Text>
+              <Text style={styles.birthdayWish}>
+                {t("wünscht dir Zaymax", "from everyone at Zaymax")}
+              </Text>
+              <MotionPressable
+                accessibilityLabel={t(
+                  "Geburtstagsgruß schließen",
+                  "Close birthday greeting",
+                )}
+                onPress={() => {
+                  hapticSuccess();
+                  setShowBirthday(false);
+                }}
+                style={({ pressed }) => ({
+                  minHeight: 50,
+                  marginTop: 24,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
+                  backgroundColor: ZAYMAX_DESIGN.colors.action,
+                  paddingHorizontal: 28,
+                  opacity: pressed ? 0.78 : 1,
+                })}
+              >
+                <Text
+                  style={{
+                    color: ZAYMAX_DESIGN.colors.background,
+                    ...ZAYMAX_DESIGN.typography.button,
+                  }}
+                >
+                  {t("FEIERN", "CELEBRATE")}
+                </Text>
+              </MotionPressable>
+            </Animated.View>
+          </ScrollView>
         </View>
       </Modal>
     </>
   );
 }
 
-function BirthdayEffects() {
+function BirthdayEffects({ animated }: { animated: boolean }) {
   return (
     <View
       style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
       pointerEvents="none"
     >
       {Array.from({ length: 4 }, (_, index) => (
-        <FloatingBalloon key={index} index={index} />
+        <FloatingBalloon key={index} index={index} animated={animated} />
       ))}
       {Array.from({ length: 22 }, (_, index) => (
-        <FallingConfetti key={index} index={index} />
+        <FallingConfetti key={index} index={index} animated={animated} />
       ))}
     </View>
   );
 }
 
-function FloatingBalloon({ index }: { index: number }) {
+function FloatingBalloon({
+  index,
+  animated,
+}: {
+  index: number;
+  animated: boolean;
+}) {
   const travel = useSharedValue(0);
   useEffect(() => {
+    if (!animated) {
+      travel.value = 0;
+      return;
+    }
     travel.value = withDelay(
       index * 240,
       withRepeat(
@@ -369,7 +536,7 @@ function FloatingBalloon({ index }: { index: number }) {
         -1,
       ),
     );
-  }, [index, travel]);
+  }, [animated, index, travel]);
   const style = useAnimatedStyle(() => ({
     transform: [
       { translateY: -30 * travel.value },
@@ -389,6 +556,7 @@ function FloatingBalloon({ index }: { index: number }) {
           alignItems: "center",
           justifyContent: "center",
           borderRadius: ZAYMAX_DESIGN.radius.round,
+          borderCurve: "continuous",
           borderWidth: 1,
           borderColor: ZAYMAX_DESIGN.colors.borderStrong,
           backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
@@ -400,7 +568,7 @@ function FloatingBalloon({ index }: { index: number }) {
         style={{
           color: CONFETTI_COLORS[index % CONFETTI_COLORS.length],
           fontSize: 16,
-          fontWeight: "900",
+          fontWeight: "700",
         }}
       >
         ✦
@@ -409,14 +577,24 @@ function FloatingBalloon({ index }: { index: number }) {
   );
 }
 
-function FallingConfetti({ index }: { index: number }) {
+function FallingConfetti({
+  index,
+  animated,
+}: {
+  index: number;
+  animated: boolean;
+}) {
   const travel = useSharedValue(0);
   useEffect(() => {
+    if (!animated) {
+      travel.value = 0;
+      return;
+    }
     travel.value = withDelay(
       (index % 8) * 110,
       withRepeat(withTiming(1, { duration: 1800 + (index % 5) * 180 }), -1),
     );
-  }, [index, travel]);
+  }, [animated, index, travel]);
   const style = useAnimatedStyle(() => ({
     opacity: travel.value < 0.08 ? travel.value * 12 : 1 - travel.value * 0.35,
     transform: [
@@ -463,32 +641,43 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 460,
     borderRadius: ZAYMAX_DESIGN.radius.hero,
+    borderCurve: "continuous",
     borderWidth: 1,
     padding: 22,
     ...ZAYMAX_DESIGN.shadow,
   },
+  birthdayScroll: {
+    width: "100%",
+    flex: 1,
+  },
+  birthdayScrollContent: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
   stepPill: {
     alignSelf: "flex-start",
     borderRadius: ZAYMAX_DESIGN.radius.round,
+    borderCurve: "continuous",
     backgroundColor: ZAYMAX_DESIGN.colors.action,
     paddingHorizontal: 11,
     paddingVertical: 6,
   },
   onboardingTitle: {
     marginTop: 18,
-    fontSize: 29,
-    fontWeight: "900",
+    ...ZAYMAX_DESIGN.typography.pageTitle,
   },
   onboardingText: {
     marginTop: 8,
-    fontSize: 14,
-    lineHeight: 21,
+    ...ZAYMAX_DESIGN.typography.body,
   },
   birthdayCard: {
     width: "100%",
     maxWidth: 430,
     alignItems: "center",
     borderRadius: ZAYMAX_DESIGN.radius.hero,
+    borderCurve: "continuous",
     borderWidth: 1,
     borderColor: ZAYMAX_DESIGN.colors.borderStrong,
     backgroundColor: "transparent",
@@ -503,16 +692,14 @@ const styles = StyleSheet.create({
   birthdayEyebrow: {
     marginTop: 15,
     color: ZAYMAX_DESIGN.colors.muted,
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 2.4,
+    ...ZAYMAX_DESIGN.typography.eyebrow,
   },
   birthdayTitle: {
     marginTop: 14,
     color: ZAYMAX_DESIGN.colors.action,
     fontSize: 33,
     fontStyle: "italic",
-    fontWeight: "900",
+    fontWeight: "700",
     lineHeight: 39,
     textAlign: "center",
   },

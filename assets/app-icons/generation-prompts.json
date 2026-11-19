@@ -1,0 +1,25 @@
+{
+  "method": "Built-in image generation; resized to opaque RGB 1024x1024 for iOS asset catalogs",
+  "variants": [
+    {
+      "id": "graphite",
+      "path": "C:/Users/zayko/Desktop/Zaymax Design/Zaymaxlogoallein.png",
+      "prompt": "Use case: logo-brand. Asset: production iOS alternate app icon for ZAYMAX, square 1024x1024 opaque full bleed PNG. Create ONE icon, not a grid or presentation. Full square background reaches all four edges; do NOT pre-round outer corners, no external frame, no phone mockup. Premium minimalist smoked-glass/Apple-adjacent aesthetic. Absolutely preserve the exact supplied logo geometry, spacing and identity; clean away speckles in reference, do not redesign. Straight-on orthographic. No extra letters or labels, no neon, no gaudy flare. Center with generous safe margin, crisp at 60px. Reference is the ZAYMAX symbol only. Use its exact angular Z/paper-plane shape occupying 70% canvas width, centered. Anthracite background (#18191C to #08090B), very soft upper-left illumination. Symbol bright brushed platinum/silver with subtle shallow beveled edges and inner gray reflection; mostly flat, legible, monochrome. No gold, no text."
+    },
+    {
+      "id": "champagne",
+      "path": "C:/Users/zayko/Desktop/Zaymax Design/Zaymaxlogoallein.png",
+      "prompt": "Use case: logo-brand. Asset: production iOS alternate app icon for ZAYMAX, square 1024x1024 opaque full bleed PNG. Create ONE icon, not a grid or presentation. Full square background reaches all four edges; do NOT pre-round outer corners, no external frame, no phone mockup. Premium minimalist smoked-glass/Apple-adjacent aesthetic. Absolutely preserve the exact supplied logo geometry, spacing and identity; clean away speckles in reference, do not redesign. Straight-on orthographic. No extra letters or labels, no neon, no gaudy flare. Center with generous safe margin, crisp at 60px. Reference is the ZAYMAX symbol only. Use its exact angular Z/paper-plane shape occupying 70% canvas width, centered. Background near-black warm charcoal (#171513 to #060606). Symbol softly polished champagne gold (#D0B078 to #F2DFB7) with understated metallic reflection and shallow bevel. Background stays dark, symbol is gold, elegant not flashy. No text."
+    },
+    {
+      "id": "wordmark-carbon",
+      "path": "C:/Users/zayko/Desktop/Zaymax Design/zaymaxschrift.png",
+      "prompt": "Use case: logo-brand. Asset: production iOS alternate app icon for ZAYMAX, square 1024x1024 opaque full bleed PNG. Create ONE icon, not a grid or presentation. Full square background reaches all four edges; do NOT pre-round outer corners, no external frame, no phone mockup. Premium minimalist smoked-glass/Apple-adjacent aesthetic. Absolutely preserve the exact supplied logo geometry, spacing and identity; clean away speckles in reference, do not redesign. Straight-on orthographic. No extra letters or labels, no neon, no gaudy flare. Center with generous safe margin, crisp at 60px. Reference is ZAYMAX wordmark. Preserve EXACT custom letter shapes (open triangular A without crossbar), one line spelling Z A Y M A X, no extra text. Center wordmark horizontally and vertically, width80% square, original aspect ratio. Soft satin platinum lettering on layered smoky anthracite glass (#27282C to #090A0C). A broad subtle light reflection near upper quarter adds depth, no visible frames, no extra symbol. Minimal and crisp."
+    },
+    {
+      "id": "wordmark-gold",
+      "path": "C:/Users/zayko/Desktop/Zaymax Design/zaymaxschrift.png",
+      "prompt": "Use case: logo-brand. Asset: production iOS alternate app icon for ZAYMAX, square 1024x1024 opaque full bleed PNG. Create ONE icon, not a grid or presentation. Full square background reaches all four edges; do NOT pre-round outer corners, no external frame, no phone mockup. Premium minimalist smoked-glass/Apple-adjacent aesthetic. Absolutely preserve the exact supplied logo geometry, spacing and identity; clean away speckles in reference, do not redesign. Straight-on orthographic. No extra letters or labels, no neon, no gaudy flare. Center with generous safe margin, crisp at 60px. Reference is ZAYMAX wordmark. Preserve EXACT custom letter shapes (open triangular A without crossbar), one line spelling Z A Y M A X, no extra text. Center wordmark horizontally and vertically, width80% square, original aspect ratio. Brushed champagne gold lettering with restrained bright satin edge reflection on deep obsidian-black glass (#151310 to #060606). Mostly black, no gold background. No extra symbol or decorative lines."
+    }
+  ]
+}

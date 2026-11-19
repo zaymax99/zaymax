@@ -163,7 +163,22 @@ function goldSurfaceViolations(filename: string, source: string): string[] {
     ) {
       const microAccent =
         filename === "components/gold-accent.tsx" &&
-        property === "backgroundColor";
+        (property === "backgroundColor" ||
+          (property === "tintColor" &&
+            ts.isPropertyAssignment(node) &&
+            ts.isObjectLiteralExpression(node.parent) &&
+            ["width", "height"].every((dimension) => {
+              const sizes = numericOptions(
+                objectProperty(
+                  node.parent as ts.ObjectLiteralExpression,
+                  dimension,
+                ),
+              );
+              return (
+                sizes.length > 0 &&
+                sizes.every((size) => size > 0 && size <= 20)
+              );
+            })));
       if (
         !microAccent &&
         !(ts.isPropertyAssignment(node) && isSmallConfetti(node))
@@ -250,12 +265,18 @@ describe("minimal progress-gold design", () => {
       path.join(process.cwd(), "components/gold-accent.tsx"),
       "utf8",
     );
-    expect(source).toMatch(/line:\s*\{\s*width:\s*14,\s*height:\s*2\s*\}/);
-    expect(source).toMatch(/dot:\s*\{\s*width:\s*4,\s*height:\s*4\s*\}/);
+    expect(source).toMatch(/symbol:\s*\{\s*width:\s*20,\s*height:\s*14,/);
+    expect(source).toMatch(/dot:\s*\{\s*width:\s*4,\s*height:\s*4,/);
+    expect(source).toContain('require("../assets/images/zaymax-symbol.png")');
+    expect(source).toContain('resizeMode="contain"');
+    expect(source).toContain('variant !== "dot"');
+    expect(source).toContain("tintColor: ZAYMAX_DESIGN.colors.gold");
+    expect(source).toContain("aria-hidden");
+    expect(source).not.toContain("styles.line");
     expect(source).toContain('pointerEvents="none"');
     expect(source).toContain("accessible={false}");
     expect(source).toMatch(
-      /styles\.accent,\s*style,\s*variant === "dot" \? styles\.dot : styles\.line/,
+      /styles\.accent,\s*style,\s*variant === "dot" \? styles\.dot : styles\.symbol/,
     );
   });
 
@@ -268,6 +289,18 @@ describe("minimal progress-gold design", () => {
       const view = <GlassView tintColor={ZAYMAX_DESIGN.colors.gold} />;
     `;
     expect(goldSurfaceViolations("example.tsx", source)).toHaveLength(4);
+  });
+
+  it("allows the tiny logo tint but rejects larger or unbounded tinted surfaces", () => {
+    const source = `
+      const symbol = { width: 20, height: 14, tintColor: ZAYMAX_DESIGN.colors.gold };
+      const large = { width: 21, height: 14, tintColor: ZAYMAX_DESIGN.colors.gold };
+      const unknown = { width: size, height: 14, tintColor: ZAYMAX_DESIGN.colors.gold };
+      const glass = <GlassView tintColor={ZAYMAX_DESIGN.colors.gold} />;
+    `;
+    expect(
+      goldSurfaceViolations("components/gold-accent.tsx", source),
+    ).toHaveLength(3);
   });
 
   it("allows semantic BMI warning colors, text/icons and genuinely small confetti only", () => {

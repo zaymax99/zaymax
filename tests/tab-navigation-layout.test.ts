@@ -23,11 +23,29 @@ describe("tab navigation layout", () => {
     expect(layoutSource).toContain("style={[styles.barShell, layout]}");
   });
 
+  it("keeps LTR positioning without sending Yoga-only direction styles to web", () => {
+    // React Native Web rejects `direction` in StyleSheet.create; native Yoga
+    // needs it so the selection layer and reversed RTL row stay in agreement.
+    expect(
+      layoutSource.match(/web: \{ writingDirection: "ltr" as const \}/g),
+    ).toHaveLength(2);
+    expect(
+      layoutSource.match(/default: \{ direction: "ltr" as const \}/g),
+    ).toHaveLength(2);
+    expect(layoutSource).not.toMatch(/absoluteFillObject,\s*direction:/);
+  });
+
   it("uses the native-capable glass surface around the whole control group", () => {
     expect(layoutSource).toContain("<LiquidGlassSurface");
     expect(layoutSource).not.toContain("<BlurView");
-    expect(layoutSource).toContain("focused && styles.tabButtonFocused");
+    expect(layoutSource).toContain("styles.selectionPill");
+    expect(layoutSource).toContain("getTabSelectionLayout({");
+    expect(layoutSource).toContain("withTiming(selection.translateX");
+    expect(layoutSource).toContain("reduceMotion || resized");
+    expect(layoutSource).not.toContain("styles.tabButtonFocused");
     expect(layoutSource).not.toContain("iconFrameFocused");
+    expect(layoutSource).not.toContain("<GoldAccent");
+    expect(layoutSource).not.toContain("styles.tabButtonPressed");
   });
 
   it("shares native and web keyboard visibility with the dismiss button", () => {
@@ -42,7 +60,9 @@ describe("tab navigation layout", () => {
   });
 
   it("keeps translated tabs accessible and respects the navigation events", () => {
+    expect(layoutSource).toContain('role="tablist"');
     expect(layoutSource).toContain('accessibilityRole="tab"');
+    expect(layoutSource).toContain("aria-selected={focused}");
     expect(layoutSource).toContain("options.tabBarAccessibilityLabel ?? label");
     expect(layoutSource).toContain(
       "maxFontSizeMultiplier={TAB_BAR_METRICS.maxFontScale}",
@@ -53,7 +73,7 @@ describe("tab navigation layout", () => {
   });
 
   it("uses the shared ZAYMAX wordmark on every main tab", () => {
-    for (const filename of ["index.tsx", "reminders.tsx", "steps.tsx"]) {
+    for (const filename of ["index.tsx", "reminders.tsx"]) {
       const source = readProjectFile("app", "(tabs)", filename);
       expect(source).toContain("ZaymaxWordmark");
     }
@@ -61,8 +81,19 @@ describe("tab navigation layout", () => {
     expect(readProjectFile("app", "(tabs)", "reminders.tsx")).not.toContain(
       "ZaymaxWatermark",
     );
-    expect(readProjectFile("app", "(tabs)", "steps.tsx")).not.toContain(
-      "ZaymaxWatermark",
+  });
+
+  it("keeps Today and Journal as the only tabs and history accessible from Home", () => {
+    const tabNames = Array.from(
+      layoutSource.matchAll(/<Tabs\.Screen\s+name="([^"]+)"/g),
+      (match) => match[1],
+    );
+    expect(tabNames).toEqual(["index", "reminders"]);
+    expect(
+      existsSync(path.join(process.cwd(), "app", "(tabs)", "steps.tsx")),
+    ).toBe(false);
+    expect(readProjectFile("app", "(tabs)", "index.tsx")).toContain(
+      'router.push("/training-history" as Href)',
     );
   });
 

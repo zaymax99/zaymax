@@ -1,15 +1,17 @@
 import type { ReactNode } from "react";
 import {
-  Pressable,
   StyleSheet,
   type PressableProps,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 
-import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
+import {
+  LiquidGlassSurface,
+  useNativeGlassEnabled,
+} from "@/components/liquid-glass-surface";
+import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
-import { useGlassPreferences } from "@/lib/glass-preferences";
 
 type GlassButtonProps = Omit<PressableProps, "style" | "children"> & {
   children: ReactNode;
@@ -27,19 +29,15 @@ export function GlassButton({
   accessibilityState,
   ...props
 }: GlassButtonProps) {
-  const { reduceMotion } = useGlassPreferences();
+  const nativeGlassEnabled = useNativeGlassEnabled();
   return (
-    <Pressable
+    <MotionPressable
       accessibilityRole="button"
       {...props}
       disabled={disabled}
+      animatePress={!nativeGlassEnabled}
       accessibilityState={{ ...accessibilityState, disabled: !!disabled }}
-      style={({ pressed }) => [
-        { borderRadius: radius },
-        style,
-        disabled && { opacity: 0.45 },
-        pressed && !reduceMotion && { transform: [{ scale: 0.97 }] },
-      ]}
+      style={[{ borderRadius: radius }, style, disabled && { opacity: 0.45 }]}
     >
       <LiquidGlassSurface
         isInteractive={!disabled}
@@ -48,7 +46,7 @@ export function GlassButton({
       >
         {children}
       </LiquidGlassSurface>
-    </Pressable>
+    </MotionPressable>
   );
 }
 

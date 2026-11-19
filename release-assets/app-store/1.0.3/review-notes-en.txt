@@ -1,0 +1,14 @@
+ZAYMAX 1.0.3 (33) is a local workout and journal app. No account or sign-in is required; no demo account is needed. There are no in-app purchases, subscriptions, advertisements, analytics or tracking in the app.
+
+This update intentionally removes the Apple Health/step-count integration. The app no longer requests HealthKit access and does not change or delete any data in Apple's Health app. Manually entered height/weight and a general BMI indication remain available. BMI is not a medical diagnosis or treatment recommendation. The two main tabs are Today and Journal.
+
+Suggested review path:
+1. Create a workout on Today, add an exercise, then enter sets, repetitions and weight. Decimal weights and kg/lb preferences are supported.
+2. Start training, edit values, mark a set completed, optionally skip an exercise, then finish and select perceived effort. Open the history or share the summary image. Cancelling an active workout does not add it to history.
+3. In Journal, choose training days. A completed workout with at least one performed set can count towards a training streak. Planned rest days do not break a streak.
+4. In Settings, enable/disable the rest timer, preview the three sound themes, and configure individual sounds and haptics. Optional local rest-end notifications need notification permission. The app has no background-audio entitlement; audible notifications respect iOS sound and Focus settings. Core workout functions do not require notification permission.
+5. On Today, the icon-picker button offers the original icon plus four alternative iPhone app icons.
+
+Lock Screen widget: In Journal, create a note and select it for the Lock Screen widget. Then customize the iPhone Lock Screen and add the ZAYMAX note widget. The widget shows one selected note; it is not a Live Activity. The app and widget use a shared App Group.
+
+Workout records, journal notes, manual profile values and settings are stored locally. There is no developer-operated user-data server. JSON backup files and workout-summary images are exported only when the user starts that action and selects a destination. Settings includes local data deletion; exported files remain under the user's control. Website/privacy links open external pages. No Apple Watch is required.

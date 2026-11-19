@@ -5,7 +5,7 @@ import {
 } from "@react-navigation/native";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 import "@/lib/_core/nativewind-pressable";
@@ -15,8 +15,13 @@ import { GlassPreferencesProvider } from "@/lib/glass-preferences";
 import { KeyboardDismissButton } from "@/components/keyboard-dismiss-button";
 import { AppExperienceOverlay } from "@/components/app-experience-overlay";
 import { StartupExperience } from "@/components/startup-experience";
+import { WebAlertHost } from "@/components/web-alert-host";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
-import { dismissAllLockScreenReminders } from "@/lib/lock-screen-reminders";
+import { clearRetiredHealthPreferences } from "@/lib/retired-health-preferences";
+import {
+  configureLockScreenReminderHandler,
+  dismissAllLockScreenReminders,
+} from "@/lib/lock-screen-reminders";
 import {
   SafeAreaProvider,
   initialWindowMetrics,
@@ -41,10 +46,16 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
+  // Include provider hydration (not just the logo component) in the intro budget.
+  const startupStartedAt = useRef(Date.now());
   useEffect(() => {
+    configureLockScreenReminderHandler();
     // One-release migration: remove journal notifications created by older
     // builds now that notes use the dedicated Lock Screen widget.
     void dismissAllLockScreenReminders().catch(() => undefined);
+    // A failed best-effort cleanup must never block startup or training. These
+    // retired preferences are also excluded when importing/exporting backups.
+    void clearRetiredHealthPreferences().catch(() => undefined);
   }, []);
 
   const providerInitialMetrics = useMemo(() => {
@@ -71,11 +82,13 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="workout/active/[id]" dangerouslySingular />
           <Stack.Screen name="privacy" />
         </Stack>
         <KeyboardDismissButton />
         <AppExperienceOverlay />
-        <StartupExperience />
+        <StartupExperience startedAtMs={startupStartedAt.current} />
+        <WebAlertHost />
         <StatusBar style="light" backgroundColor={APP_BACKGROUND} />
       </NavigationThemeProvider>
     </GestureHandlerRootView>

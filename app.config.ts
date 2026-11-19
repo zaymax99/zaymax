@@ -2,10 +2,6 @@ import type { ExpoConfig } from "expo/config";
 
 const bundleIdentifier = "com.app.zaymax";
 const appGroupIdentifier = `group.${bundleIdentifier}`;
-const healthReadUsageDescription =
-  "Zaymax liest deine Schrittzahlen aus Apple Health, um deine Schritte pro Tag und Woche anzuzeigen. / Zaymax reads your Apple Health step count to show your daily and weekly steps. / Zaymax odczytuje liczbę kroków z Apple Health, aby wyświetlać wyniki dzienne i tygodniowe.";
-const healthUpdateUsageDescription =
-  "Zaymax verwendet diese HealthKit-Freigabe ausschließlich für die technische Apple-Health-Verbindung. Die App speichert keine Gesundheitsdaten in Apple Health. / Zaymax uses this HealthKit permission only for the technical Apple Health connection. The app does not save health data to Apple Health. / Zaymax używa tego uprawnienia HealthKit wyłącznie do technicznego połączenia z Apple Health. Aplikacja nie zapisuje danych zdrowotnych w Apple Health.";
 
 const config: ExpoConfig = {
   name: "Zaymax",
@@ -30,8 +26,6 @@ const config: ExpoConfig = {
     },
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
-      NSHealthShareUsageDescription: healthReadUsageDescription,
-      NSHealthUpdateUsageDescription: healthUpdateUsageDescription,
       NSAppTransportSecurity: {
         NSAllowsArbitraryLoads: false,
         NSAllowsLocalNetworking: true,
@@ -67,6 +61,18 @@ const config: ExpoConfig = {
   },
   plugins: [
     "expo-router",
+    ["expo-audio", { microphonePermission: false, recordAudioAndroid: false }],
+    [
+      "expo-notifications",
+      {
+        sounds: [
+          "./assets/sounds/silk-rest-complete.wav",
+          "./assets/sounds/bloom-rest-complete.wav",
+          "./assets/sounds/glass-rest-complete.wav",
+        ],
+      },
+    ],
+    "./plugins/with-alternate-app-icons",
     "@bacons/apple-targets",
     [
       "expo-splash-screen",
@@ -84,14 +90,6 @@ const config: ExpoConfig = {
           buildArchs: ["armeabi-v7a", "arm64-v8a"],
           minSdkVersion: 24,
         },
-      },
-    ],
-    [
-      "@kingstinct/react-native-healthkit",
-      {
-        NSHealthShareUsageDescription: healthReadUsageDescription,
-        NSHealthUpdateUsageDescription: healthUpdateUsageDescription,
-        background: false,
       },
     ],
   ],

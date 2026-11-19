@@ -2,6 +2,7 @@ import { BlurView } from "expo-blur";
 import { Platform, StyleSheet, View } from "react-native";
 
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
+import { GlassReflection } from "@/components/glass-reflection";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 
 type GlassMaterialProps = {
@@ -22,7 +23,14 @@ export function GlassMaterial({
       pointerEvents="none"
       style={[
         StyleSheet.absoluteFill,
-        { borderRadius: radius, overflow: "hidden" },
+        {
+          borderRadius: radius,
+          borderCurve: "continuous",
+          overflow: "hidden",
+          // RN Web TextInputs are static elements. Keep blur behind them,
+          // within their parent View's stacking context, not over their text.
+          zIndex: Platform.OS === "web" ? -1 : undefined,
+        },
       ]}
     >
       {!opaque && (
@@ -53,20 +61,25 @@ export function GlassMaterial({
         <View
           style={[
             StyleSheet.absoluteFill,
-            { borderRadius: radius, borderWidth: 1, borderColor: "#8E8E93" },
+            {
+              borderRadius: radius,
+              borderCurve: "continuous",
+              borderWidth: 1,
+              borderColor: "#8E8E93",
+            },
           ]}
         />
       )}
-      <View
-        style={{
-          position: "absolute",
-          top: 0,
-          right: 20,
-          left: 20,
-          height: StyleSheet.hairlineWidth,
-          backgroundColor: ZAYMAX_DESIGN.colors.glassReflection,
-        }}
-      />
+      {!opaque && (
+        <GlassReflection
+          height={raised ? 80 : 56}
+          opacity={
+            raised
+              ? ZAYMAX_DESIGN.glass.raisedReflectionOpacity
+              : ZAYMAX_DESIGN.glass.contentReflectionOpacity
+          }
+        />
+      )}
     </View>
   );
 }

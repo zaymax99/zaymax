@@ -9,18 +9,11 @@ describe("App Store iOS configuration", () => {
     expect(config.version).toBe(packageMetadata.version);
   });
 
-  it("contains both required HealthKit purpose strings", () => {
-    const infoPlist = config.ios?.infoPlist;
-
-    expect(infoPlist?.NSHealthShareUsageDescription).toEqual(
-      expect.any(String),
+  it("contains no HealthKit permissions, capability or native dependency", () => {
+    expect(JSON.stringify(config)).not.toMatch(/HealthKit|NSHealth/i);
+    expect(JSON.stringify(packageMetadata)).not.toMatch(
+      /healthkit|react-native-nitro-modules/i,
     );
-    expect(infoPlist?.NSHealthUpdateUsageDescription).toEqual(
-      expect.any(String),
-    );
-    expect(
-      String(infoPlist?.NSHealthUpdateUsageDescription).length,
-    ).toBeGreaterThan(40);
   });
 
   it("keeps the iOS release dark and blocks arbitrary network loads", () => {

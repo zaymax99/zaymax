@@ -6,7 +6,7 @@ export function IconSymbol({
   size = 24,
   color,
   style,
-  weight = "regular",
+  weight = "medium",
 }: {
   name: SymbolViewProps["name"];
   size?: number;
@@ -20,6 +20,7 @@ export function IconSymbol({
       tintColor={color}
       resizeMode="scaleAspectFit"
       name={name}
+      size={size}
       style={[
         {
           width: size,

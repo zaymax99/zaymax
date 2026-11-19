@@ -22,7 +22,7 @@ vi.mock("@/native-packages/zaymax-widget-bridge", () => ({
 
 describe("Lock Screen widget bridge", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it("reports a missing native module as requiring a new build", async () => {
@@ -106,6 +106,77 @@ describe("Lock Screen widget bridge", () => {
 
     await expect(
       updatePinnedNoteWidget("Training", "Notiz auswählen"),
+    ).resolves.toBe("storage-unavailable");
+  });
+
+  it("handles a throwing native resolver without rejecting a committed journal save", async () => {
+    native.getBridge.mockImplementation(() => {
+      throw new Error("Native unavailable");
+    });
+    await expect(updatePinnedNoteWidget("New", "Select note")).resolves.toBe(
+      "storage-unavailable",
+    );
+  });
+
+  it.each(["second write", "label readback", "reload"])(
+    "restores the previous payload after a partial native failure: %s",
+    async (failure) => {
+      const noteKey = "zaymax.widget.pinned-note";
+      const labelKey = "zaymax.widget.empty-label";
+      const values = new Map([
+        [noteKey, "Previous note"],
+        [labelKey, "Previous label"],
+      ]);
+      const bridge = {
+        setString: vi.fn((key: string, value: string) => {
+          if (key === labelKey && value === "New label") {
+            if (failure === "second write") return false;
+            if (failure === "label readback") return true;
+          }
+          values.set(key, value);
+          return true;
+        }),
+        getString: vi.fn((key: string) => values.get(key) ?? null),
+        reloadWidget: vi.fn(),
+      };
+      if (failure === "reload")
+        bridge.reloadWidget.mockImplementationOnce(() => {
+          throw new Error("Reload failed");
+        });
+      native.getBridge.mockReturnValue(bridge);
+      await expect(
+        updatePinnedNoteWidget("New note", "New label"),
+      ).resolves.toBe("storage-unavailable");
+      expect(values.get(noteKey)).toBe("Previous note");
+      expect(values.get(labelKey)).toBe("Previous label");
+    },
+  );
+
+  it("does not attempt writes when the previous payload cannot be read", async () => {
+    const bridge = {
+      setString: vi.fn(),
+      getString: vi.fn(() => {
+        throw new Error("Storage read failed");
+      }),
+      reloadWidget: vi.fn(),
+    };
+    native.getBridge.mockReturnValue(bridge);
+    await expect(
+      updatePinnedNoteWidget("New note", "Select note"),
+    ).resolves.toBe("storage-unavailable");
+    expect(bridge.setString).not.toHaveBeenCalled();
+  });
+
+  it("contains rollback errors when native storage remains unavailable", async () => {
+    native.getBridge.mockReturnValue({
+      setString: vi.fn(() => {
+        throw new Error("Storage write failed");
+      }),
+      getString: vi.fn(() => "Previous"),
+      reloadWidget: vi.fn(),
+    });
+    await expect(
+      updatePinnedNoteWidget("New note", "Select note"),
     ).resolves.toBe("storage-unavailable");
   });
 });

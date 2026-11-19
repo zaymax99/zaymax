@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert,
   FlatList,
+  Keyboard,
   Modal,
   Platform,
-  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "@/lib/app-alert";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   FadeIn,
   FadeInDown,
@@ -27,8 +29,10 @@ import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ProfileBmiCard } from "@/components/profile-bmi-card";
 import { ZaymaxWordmark } from "@/components/zaymax-wordmark";
+import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useColors } from "@/hooks/use-colors";
+import { useGlassPreferences } from "@/lib/glass-preferences";
 import {
   hapticSelection,
   hapticSuccess,
@@ -36,6 +40,7 @@ import {
   hapticWarning,
 } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
+import { getJournalGeneration, runJournalTask } from "@/lib/journal-tasks";
 import { dismissLockScreenReminder } from "@/lib/lock-screen-reminders";
 import { updatePinnedNoteWidget } from "@/lib/lock-screen-widget";
 import {
@@ -126,7 +131,9 @@ const WEEKDAYS: {
 
 export default function JournalScreen() {
   const colors = useColors("dark");
+  const { reduceMotion } = useGlassPreferences();
   const { locale, t } = useLanguage();
+  const insets = useSafeAreaInsets();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [trainingDays, setTrainingDays] = useState<Weekday[]>([]);
   const [pendingDays, setPendingDays] = useState<Weekday[]>([]);
@@ -137,47 +144,99 @@ export default function JournalScreen() {
   const [lockScreenBusyId, setLockScreenBusyId] = useState<string | null>(null);
   const confettiTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savingDraftRef = useRef(false);
+  const savingDaysRef = useRef(false);
+  const lockScreenBusyRef = useRef(false);
+  const focused = useRef(false);
+  const focusGeneration = useRef(0);
+  const composerGeneration = useRef(0);
+  const savedComposerGeneration = useRef<number | null>(null);
+  const daySelectionGeneration = useRef(0);
+  const journalGeneration = useRef(getJournalGeneration());
 
-  const refresh = useCallback(async () => {
-    const [notes, days] = await Promise.all([
-      loadReminders(),
-      loadTrainingDays(),
-    ]);
-    const legacyNotifications = notes.filter(
-      (note) => note.lockScreenNotificationId,
-    );
-    const preferredPinnedId =
-      getPinnedLockScreenReminder(notes)?.id ?? legacyNotifications[0]?.id;
-    const visibleNotes = legacyNotifications.length
-      ? selectLockScreenReminder(notes, preferredPinnedId ?? null)
-      : notes;
+  const acknowledgeSavedComposer = useCallback(() => {
+    if (!focused.current || savedComposerGeneration.current === null) return;
+    if (savedComposerGeneration.current === composerGeneration.current) {
+      setDraft("");
+      setEditingId(null);
+    }
+    savedComposerGeneration.current = null;
+  }, []);
 
-    if (legacyNotifications.length) {
-      await Promise.allSettled(
-        legacyNotifications.map((note) =>
-          dismissLockScreenReminder(note.lockScreenNotificationId!),
+  function currentFocusGuard() {
+    const generation = focusGeneration.current;
+    return () => focused.current && generation === focusGeneration.current;
+  }
+
+  const refresh = useCallback(() => {
+    const generation = focusGeneration.current;
+    const current = () =>
+      focused.current && generation === focusGeneration.current;
+    return runJournalTask(async () => {
+      if (!current()) return;
+      const [notes, days] = await Promise.all([
+        loadReminders({ forUpdate: true }),
+        loadTrainingDays(),
+      ]);
+      const legacyNotifications = notes.filter(
+        (note) => note.lockScreenNotificationId,
+      );
+      const preferredPinnedId =
+        getPinnedLockScreenReminder(notes)?.id ?? legacyNotifications[0]?.id;
+      const visibleNotes = legacyNotifications.length
+        ? selectLockScreenReminder(notes, preferredPinnedId ?? null)
+        : notes;
+
+      if (legacyNotifications.length) {
+        await Promise.allSettled(
+          legacyNotifications.map((note) =>
+            dismissLockScreenReminder(note.lockScreenNotificationId!),
+          ),
+        );
+        await saveReminders(visibleNotes);
+      }
+
+      await updatePinnedNoteWidget(
+        getPinnedLockScreenReminder(visibleNotes)?.text,
+        t(
+          "Notiz in Zaymax auswählen",
+          "Select a note in Zaymax",
+          "Wybierz notatkę w Zaymax",
         ),
       );
-      await saveReminders(visibleNotes);
-    }
-
-    await updatePinnedNoteWidget(
-      getPinnedLockScreenReminder(visibleNotes)?.text,
-      t(
-        "Notiz in Zaymax auswählen",
-        "Select a note in Zaymax",
-        "Wybierz notatkę w Zaymax",
-      ),
-    );
-    setReminders(visibleNotes);
-    setTrainingDays(days);
-  }, [t]);
+      if (current()) {
+        setReminders(visibleNotes);
+        setTrainingDays(days);
+        acknowledgeSavedComposer();
+      }
+    });
+  }, [acknowledgeSavedComposer, t]);
   useFocusEffect(
     useCallback(() => {
+      focused.current = true;
+      focusGeneration.current += 1;
+      if (journalGeneration.current !== getJournalGeneration()) {
+        journalGeneration.current = getJournalGeneration();
+        composerGeneration.current += 1;
+        daySelectionGeneration.current += 1;
+        savedComposerGeneration.current = null;
+        setReminders([]);
+        setTrainingDays([]);
+        setDraft("");
+        setEditingId(null);
+        setPendingDays([]);
+        setDayModalVisible(false);
+      }
+      acknowledgeSavedComposer();
+      // A previous focus's pin operation may finish without touching its old UI.
+      if (!lockScreenBusyRef.current) setLockScreenBusyId(null);
       void refresh().catch(() => {
         // Keep the last rendered journal instead of producing an unhandled error.
       });
-    }, [refresh]),
+      return () => {
+        focused.current = false;
+        focusGeneration.current += 1;
+      };
+    }, [acknowledgeSavedComposer, refresh]),
   );
   useEffect(
     () => () => {
@@ -187,6 +246,7 @@ export default function JournalScreen() {
   );
 
   function beginEdit(reminder: Reminder) {
+    composerGeneration.current += 1;
     hapticTap();
     setEditingId(reminder.id);
     setDraft(reminder.text);
@@ -196,38 +256,55 @@ export default function JournalScreen() {
     const text = draft.trim();
     if (!text || savingDraftRef.current) return;
     savingDraftRef.current = true;
+    const canUpdateUi = currentFocusGuard();
+    const composer = composerGeneration.current;
     try {
-      const now = new Date().toISOString();
-      const current = await loadReminders();
-      const next = editingId
-        ? current.map((item) =>
-            item.id === editingId ? { ...item, text, updatedAt: now } : item,
+      await runJournalTask(async () => {
+        const now = new Date().toISOString();
+        const current = await loadReminders({ forUpdate: true });
+        if (editingId && !current.some((item) => item.id === editingId)) {
+          throw new Error("Journal entry no longer exists");
+        }
+        const next = editingId
+          ? current.map((item) =>
+              item.id === editingId ? { ...item, text, updatedAt: now } : item,
+            )
+          : [
+              { id: reminderUid(), text, createdAt: now, updatedAt: now },
+              ...current,
+            ];
+        await saveReminders(next);
+        savedComposerGeneration.current = composer;
+        const widgetResult = await updatePinnedNoteWidget(
+          getPinnedLockScreenReminder(next)?.text,
+          t(
+            "Notiz in Zaymax auswählen",
+            "Select a note in Zaymax",
+            "Wybierz notatkę w Zaymax",
+          ),
+        );
+        if (canUpdateUi()) {
+          setReminders(next);
+          acknowledgeSavedComposer();
+          hapticSuccess();
+          if (
+            Platform.OS === "ios" &&
+            widgetResult !== "updated" &&
+            getPinnedLockScreenReminder(current)?.text !==
+              getPinnedLockScreenReminder(next)?.text
           )
-        : [
-            { id: reminderUid(), text, createdAt: now, updatedAt: now },
-            ...current,
-          ];
-      await saveReminders(next);
-      await updatePinnedNoteWidget(
-        getPinnedLockScreenReminder(next)?.text,
-        t(
-          "Notiz in Zaymax auswählen",
-          "Select a note in Zaymax",
-          "Wybierz notatkę w Zaymax",
-        ),
-      );
-      setReminders(next);
-      setDraft("");
-      setEditingId(null);
-      hapticSuccess();
+            showSavedWidgetSyncError();
+        }
+      });
     } catch {
-      showJournalStorageError();
+      if (canUpdateUi()) showJournalStorageError();
     } finally {
       savingDraftRef.current = false;
     }
   }
 
   function cancelEdit() {
+    composerGeneration.current += 1;
     hapticSelection();
     setDraft("");
     setEditingId(null);
@@ -235,6 +312,7 @@ export default function JournalScreen() {
 
   function confirmDelete(reminder: Reminder) {
     hapticTap();
+    const canUpdateUi = currentFocusGuard();
     Alert.alert(
       t("Eintrag löschen?", "Delete entry?"),
       t(
@@ -247,29 +325,45 @@ export default function JournalScreen() {
           text: t("Löschen", "Delete"),
           style: "destructive",
           onPress: async () => {
+            if (!canUpdateUi()) return;
+            const composer = composerGeneration.current;
             try {
-              const next = (await loadReminders()).filter(
-                (item) => item.id !== reminder.id,
-              );
-              await saveReminders(next);
-              setReminders(next);
-              if (reminder.lockScreenNotificationId) {
-                await dismissLockScreenReminder(
-                  reminder.lockScreenNotificationId,
+              await runJournalTask(async () => {
+                const current = await loadReminders({ forUpdate: true });
+                const next = current.filter((item) => item.id !== reminder.id);
+                await saveReminders(next);
+                if (reminder.lockScreenNotificationId) {
+                  await dismissLockScreenReminder(
+                    reminder.lockScreenNotificationId,
+                  );
+                }
+                const widgetResult = await updatePinnedNoteWidget(
+                  getPinnedLockScreenReminder(next)?.text,
+                  t(
+                    "Notiz in Zaymax auswählen",
+                    "Select a note in Zaymax",
+                    "Wybierz notatkę w Zaymax",
+                  ),
                 );
-              }
-              await updatePinnedNoteWidget(
-                getPinnedLockScreenReminder(next)?.text,
-                t(
-                  "Notiz in Zaymax auswählen",
-                  "Select a note in Zaymax",
-                  "Wybierz notatkę w Zaymax",
-                ),
-              );
-              if (editingId === reminder.id) cancelEdit();
-              hapticWarning();
+                if (canUpdateUi()) {
+                  setReminders(next);
+                  if (
+                    editingId === reminder.id &&
+                    composer === composerGeneration.current
+                  )
+                    cancelEdit();
+                  hapticWarning();
+                  if (
+                    Platform.OS === "ios" &&
+                    widgetResult !== "updated" &&
+                    getPinnedLockScreenReminder(current)?.text !==
+                      getPinnedLockScreenReminder(next)?.text
+                  )
+                    showSavedWidgetSyncError();
+                }
+              });
             } catch {
-              showJournalStorageError();
+              if (canUpdateUi()) showJournalStorageError();
             }
           },
         },
@@ -278,109 +372,119 @@ export default function JournalScreen() {
   }
 
   async function toggleLockScreenReminder(reminder: Reminder) {
-    if (lockScreenBusyId) return;
+    if (lockScreenBusyRef.current) return;
+    lockScreenBusyRef.current = true;
+    const canUpdateUi = currentFocusGuard();
     setLockScreenBusyId(reminder.id);
-    let previous: Reminder[] = [];
     try {
-      const current = await loadReminders();
-      previous = current;
-      const storedReminder =
-        current.find((item) => item.id === reminder.id) ?? reminder;
-      const willPin = !storedReminder.lockScreenPinned;
-      const next = selectLockScreenReminder(
-        current,
-        willPin ? storedReminder.id : null,
-      );
-      const result = await updatePinnedNoteWidget(
-        getPinnedLockScreenReminder(next)?.text,
-        t(
-          "Notiz in Zaymax auswählen",
-          "Select a note in Zaymax",
-          "Wybierz notatkę w Zaymax",
-        ),
-      );
-
-      if (result === "unsupported") {
-        Alert.alert(
-          t(
-            "Nur auf dem iPhone verfügbar",
-            "Available on iPhone only",
-            "Dostępne tylko na iPhonie",
-          ),
-          t(
-            "Das Zaymax-Sperrbildschirm-Widget ist nur auf dem iPhone verfügbar.",
-            "The Zaymax Lock Screen widget is available on iPhone only.",
-            "Widżet Zaymax na ekran blokady jest dostępny tylko na iPhonie.",
-          ),
+      await runJournalTask(async () => {
+        const current = await loadReminders({ forUpdate: true });
+        const previous = current;
+        const storedReminder = current.find((item) => item.id === reminder.id);
+        // Another queued action may already have deleted this note. Do not unpin
+        // a different note or re-create the deleted note from its stale UI object.
+        if (!storedReminder) return;
+        const willPin = !storedReminder.lockScreenPinned;
+        const next = selectLockScreenReminder(
+          current,
+          willPin ? storedReminder.id : null,
         );
-        return;
-      }
-
-      if (result === "requires-native-build") {
-        Alert.alert(
-          t(
-            "Neuer iPhone-Build erforderlich",
-            "New iPhone build required",
-            "Wymagana jest nowa wersja na iPhone’a",
-          ),
-          t(
-            "Das Widget ist im aktuell installierten Build noch nicht enthalten. Installiere den nächsten Zaymax-Build und wähle die Notiz danach erneut aus.",
-            "The widget is not included in the currently installed build yet. Install the next Zaymax build, then select the note again.",
-            "Widżet nie jest jeszcze zawarty w zainstalowanej wersji. Zainstaluj następną wersję Zaymax i ponownie wybierz notatkę.",
-          ),
-        );
-        return;
-      }
-
-      if (result === "storage-unavailable") {
-        Alert.alert(
-          t(
-            "Widget konnte nicht aktualisiert werden",
-            "Widget could not be updated",
-            "Nie udało się zaktualizować widżetu",
-          ),
-          t(
-            "Die Notiz konnte nicht in der gemeinsamen iPhone-App-Gruppe gespeichert werden. Starte Zaymax neu und versuche es erneut.",
-            "The note could not be saved to the shared iPhone App Group. Restart Zaymax and try again.",
-            "Nie udało się zapisać notatki we wspólnej grupie aplikacji iPhone’a. Uruchom Zaymax ponownie i spróbuj jeszcze raz.",
-          ),
-        );
-        return;
-      }
-
-      try {
-        await saveReminders(next);
-      } catch (error) {
-        await updatePinnedNoteWidget(
-          getPinnedLockScreenReminder(previous)?.text,
+        const result = await updatePinnedNoteWidget(
+          getPinnedLockScreenReminder(next)?.text,
           t(
             "Notiz in Zaymax auswählen",
             "Select a note in Zaymax",
             "Wybierz notatkę w Zaymax",
           ),
         );
-        throw error;
-      }
-      if (storedReminder.lockScreenNotificationId) {
-        await dismissLockScreenReminder(
-          storedReminder.lockScreenNotificationId,
-        );
-      }
-      setReminders(next);
-      if (willPin) {
-        hapticSuccess();
-        Alert.alert(
-          t("Widget vorbereitet", "Widget ready", "Widżet gotowy"),
-          t(
-            "Halte den iPhone-Sperrbildschirm gedrückt, tippe auf Anpassen → Sperrbildschirm und füge dort „Zaymax Notiz“ hinzu. Danach zeigt das Widget immer die hier ausgewählte Notiz.",
-            "Touch and hold the iPhone Lock Screen, tap Customize → Lock Screen, then add “Zaymax Note”. The widget will then always show the note selected here.",
-            "Przytrzymaj ekran blokady iPhone’a, wybierz Dostosuj → Ekran blokady i dodaj „Zaymax Notiz”. Widżet będzie odtąd pokazywał wybraną tutaj notatkę.",
-          ),
-        );
-      } else {
-        hapticSelection();
-      }
+
+        if (result === "unsupported") {
+          if (canUpdateUi())
+            Alert.alert(
+              t(
+                "Nur auf dem iPhone verfügbar",
+                "Available on iPhone only",
+                "Dostępne tylko na iPhonie",
+              ),
+              t(
+                "Das Zaymax-Sperrbildschirm-Widget ist nur auf dem iPhone verfügbar.",
+                "The Zaymax Lock Screen widget is available on iPhone only.",
+                "Widżet Zaymax na ekran blokady jest dostępny tylko na iPhonie.",
+              ),
+            );
+          return;
+        }
+
+        if (result === "requires-native-build") {
+          if (canUpdateUi())
+            Alert.alert(
+              t(
+                "Neuer iPhone-Build erforderlich",
+                "New iPhone build required",
+                "Wymagana jest nowa wersja na iPhone’a",
+              ),
+              t(
+                "Das Widget ist im aktuell installierten Build noch nicht enthalten. Installiere den nächsten Zaymax-Build und wähle die Notiz danach erneut aus.",
+                "The widget is not included in the currently installed build yet. Install the next Zaymax build, then select the note again.",
+                "Widżet nie jest jeszcze zawarty w zainstalowanej wersji. Zainstaluj następną wersję Zaymax i ponownie wybierz notatkę.",
+              ),
+            );
+          return;
+        }
+
+        if (result === "storage-unavailable") {
+          if (canUpdateUi())
+            Alert.alert(
+              t(
+                "Widget konnte nicht aktualisiert werden",
+                "Widget could not be updated",
+                "Nie udało się zaktualizować widżetu",
+              ),
+              t(
+                "Die Notiz konnte nicht in der gemeinsamen iPhone-App-Gruppe gespeichert werden. Starte Zaymax neu und versuche es erneut.",
+                "The note could not be saved to the shared iPhone App Group. Restart Zaymax and try again.",
+                "Nie udało się zapisać notatki we wspólnej grupie aplikacji iPhone’a. Uruchom Zaymax ponownie i spróbuj jeszcze raz.",
+              ),
+            );
+          return;
+        }
+
+        try {
+          await saveReminders(next);
+        } catch (error) {
+          await updatePinnedNoteWidget(
+            getPinnedLockScreenReminder(previous)?.text,
+            t(
+              "Notiz in Zaymax auswählen",
+              "Select a note in Zaymax",
+              "Wybierz notatkę w Zaymax",
+            ),
+          );
+          throw error;
+        }
+        if (storedReminder.lockScreenNotificationId) {
+          await dismissLockScreenReminder(
+            storedReminder.lockScreenNotificationId,
+          );
+        }
+        if (!canUpdateUi()) return;
+        setReminders(next);
+        if (willPin) {
+          hapticSuccess();
+          Alert.alert(
+            t("Widget vorbereitet", "Widget ready", "Widżet gotowy"),
+            t(
+              "Halte den iPhone-Sperrbildschirm gedrückt, tippe auf Anpassen → Sperrbildschirm und füge dort „Zaymax Notiz“ hinzu. Danach zeigt das Widget immer die hier ausgewählte Notiz.",
+              "Touch and hold the iPhone Lock Screen, tap Customize → Lock Screen, then add “Zaymax Note”. The widget will then always show the note selected here.",
+              "Przytrzymaj ekran blokady iPhone’a, wybierz Dostosuj → Ekran blokady i dodaj „Zaymax Notiz”. Widżet będzie odtąd pokazywał wybraną tutaj notatkę.",
+            ),
+          );
+        } else {
+          hapticSelection();
+        }
+      });
     } catch {
+      if (!canUpdateUi()) return;
       hapticWarning();
       Alert.alert(
         t(
@@ -395,17 +499,21 @@ export default function JournalScreen() {
         ),
       );
     } finally {
-      setLockScreenBusyId(null);
+      lockScreenBusyRef.current = false;
+      if (focused.current) setLockScreenBusyId(null);
     }
   }
 
   function openDaySelection() {
+    daySelectionGeneration.current += 1;
     hapticTap();
+    Keyboard.dismiss();
     setPendingDays(trainingDays);
     setDayModalVisible(true);
   }
 
   function toggleDay(day: Weekday) {
+    daySelectionGeneration.current += 1;
     hapticSelection();
     setPendingDays((current) =>
       current.includes(day)
@@ -414,20 +522,35 @@ export default function JournalScreen() {
     );
   }
 
+  function closeDaySelection() {
+    daySelectionGeneration.current += 1;
+    setDayModalVisible(false);
+  }
+
   async function confirmDays() {
+    if (savingDaysRef.current) return;
+    savingDaysRef.current = true;
+    const canUpdateUi = currentFocusGuard();
+    const selection = daySelectionGeneration.current;
     const ordered = WEEKDAYS.map((day) => day.value).filter((day) =>
       pendingDays.includes(day),
     );
     try {
-      await saveTrainingDays(ordered);
-      setTrainingDays(ordered);
-      setDayModalVisible(false);
-      setConfettiBurst((current) => current + 1);
-      hapticSuccess();
-      if (confettiTimer.current) clearTimeout(confettiTimer.current);
-      confettiTimer.current = setTimeout(() => setConfettiBurst(0), 1250);
+      await runJournalTask(async () => {
+        await saveTrainingDays(ordered);
+        if (!canUpdateUi()) return;
+        setTrainingDays(ordered);
+        if (selection !== daySelectionGeneration.current) return;
+        setDayModalVisible(false);
+        setConfettiBurst((current) => current + 1);
+        hapticSuccess();
+        if (confettiTimer.current) clearTimeout(confettiTimer.current);
+        confettiTimer.current = setTimeout(() => setConfettiBurst(0), 1250);
+      });
     } catch {
-      showJournalStorageError();
+      if (canUpdateUi()) showJournalStorageError();
+    } finally {
+      savingDaysRef.current = false;
     }
   }
 
@@ -447,13 +570,30 @@ export default function JournalScreen() {
     );
   }
 
+  function showSavedWidgetSyncError() {
+    Alert.alert(
+      t(
+        "Gespeichert · Widget nicht aktualisiert",
+        "Saved · Widget not updated",
+        "Zapisano · Widżet nie został zaktualizowany",
+      ),
+      t(
+        "Deine Änderung ist in Zaymax gespeichert. Das Sperrbildschirm-Widget konnte noch nicht aktualisiert werden und zeigt möglicherweise den vorherigen Text. Öffne das Tagebuch erneut, um es noch einmal zu versuchen.",
+        "Your change is saved in Zaymax. The Lock Screen widget could not be updated yet and may still show the previous text. Reopen the journal to try again.",
+        "Zmiana została zapisana w Zaymax. Nie udało się jeszcze zaktualizować widżetu na ekranie blokady i może on nadal pokazywać poprzedni tekst. Otwórz dziennik ponownie, aby spróbować jeszcze raz.",
+      ),
+    );
+  }
+
   const selectedDayLabels = WEEKDAYS.filter((day) =>
     trainingDays.includes(day.value),
   ).map((day) => t(day.de, day.en, day.pl));
 
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
-      {confettiBurst ? <WhiteConfetti burst={confettiBurst} /> : null}
+      {confettiBurst && !reduceMotion ? (
+        <WhiteConfetti burst={confettiBurst} />
+      ) : null}
       <FlatList
         data={reminders}
         keyExtractor={(item) => item.id}
@@ -467,10 +607,16 @@ export default function JournalScreen() {
             <View className="pt-3 pb-6">
               <ZaymaxWordmark />
               <View>
-                <Text className="mt-1 text-3xl font-black text-foreground">
+                <Text
+                  className="mt-1 text-foreground"
+                  style={ZAYMAX_DESIGN.typography.pageTitle}
+                >
                   {t("Tagebuch", "Journal")}
                 </Text>
-                <Text className="mt-2 text-sm leading-5 text-muted">
+                <Text
+                  className="mt-2 text-muted"
+                  style={ZAYMAX_DESIGN.typography.body}
+                >
                   {t(
                     "Deine Trainingstage und Gedanken für Training oder Leben.",
                     "Your training days and thoughts for workouts or life.",
@@ -489,6 +635,7 @@ export default function JournalScreen() {
                 borderWidth: 1,
                 borderColor: colors.border,
                 borderRadius: ZAYMAX_DESIGN.radius.card,
+                borderCurve: "continuous",
                 backgroundColor: "transparent",
                 ...ZAYMAX_DESIGN.shadow,
               }}
@@ -498,14 +645,20 @@ export default function JournalScreen() {
                 <View className="flex-1 pr-3">
                   <View className="flex-row items-center gap-2">
                     <Text
-                      className="text-xs font-black uppercase tracking-[2px] text-muted"
-                      style={{ flexShrink: 1 }}
+                      className="text-muted"
+                      style={{
+                        ...ZAYMAX_DESIGN.typography.eyebrow,
+                        flexShrink: 1,
+                      }}
                     >
                       {t("TRAININGSWOCHE", "TRAINING WEEK")}
                     </Text>
                     <GoldAccent />
                   </View>
-                  <Text className="mt-2 text-xl font-black text-foreground">
+                  <Text
+                    className="mt-2 text-foreground"
+                    style={ZAYMAX_DESIGN.typography.sectionTitle}
+                  >
                     {t("Deine Trainingstage", "Your training days")}
                   </Text>
                 </View>
@@ -520,6 +673,7 @@ export default function JournalScreen() {
                       style={{
                         minWidth: 37,
                         borderRadius: ZAYMAX_DESIGN.radius.round,
+                        borderCurve: "continuous",
                         borderWidth: 1,
                         borderColor: selected ? colors.primary : colors.border,
                         backgroundColor: selected
@@ -533,8 +687,8 @@ export default function JournalScreen() {
                         style={{
                           textAlign: "center",
                           color: selected ? colors.background : colors.muted,
-                          fontSize: 10,
-                          fontWeight: "800",
+                          fontSize: 11,
+                          fontWeight: "600",
                         }}
                       >
                         {t(day.deShort, day.enShort, day.plShort)}
@@ -543,7 +697,10 @@ export default function JournalScreen() {
                   );
                 })}
               </View>
-              <Text className="mt-3 text-sm leading-5 text-muted">
+              <Text
+                className="mt-3 text-muted"
+                style={ZAYMAX_DESIGN.typography.body}
+              >
                 {selectedDayLabels.length
                   ? selectedDayLabels.join(" · ")
                   : t(
@@ -551,7 +708,8 @@ export default function JournalScreen() {
                       "No training days selected yet.",
                     )}
               </Text>
-              <Pressable
+              <MotionPressable
+                accessibilityRole="button"
                 accessibilityLabel={t(
                   "Trainingstage auswählen",
                   "Select training days",
@@ -561,45 +719,74 @@ export default function JournalScreen() {
                   {
                     marginTop: 16,
                     borderRadius: ZAYMAX_DESIGN.radius.round,
+                    borderCurve: "continuous",
                     borderWidth: 1,
                     borderColor: colors.border,
                     backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                     paddingVertical: 13,
+                    paddingHorizontal: 12,
                     opacity: pressed ? 0.6 : 1,
                   },
                 ]}
               >
                 <Text
-                  className="text-center font-black tracking-[0.4px]"
-                  style={{ color: colors.primary }}
+                  className="text-center"
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    color: colors.primary,
+                  }}
                 >
                   {t("Tage auswählen", "Select days")}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             </View>
 
             <Animated.View
-              entering={FadeIn.duration(ZAYMAX_DESIGN.motion.quick)}
-              className="bg-surface p-[18px]"
+              entering={
+                reduceMotion
+                  ? undefined
+                  : FadeIn.duration(ZAYMAX_DESIGN.motion.quick)
+              }
               style={{
                 marginTop: 16,
+                padding: 18,
                 position: "relative",
                 overflow: "hidden",
                 borderWidth: 1,
                 borderColor: colors.border,
                 borderRadius: ZAYMAX_DESIGN.radius.card,
+                borderCurve: "continuous",
                 backgroundColor: "transparent",
               }}
             >
               <GlassMaterial intensity={24} />
-              <Text className="text-xs font-black uppercase tracking-[2px] text-muted">
+              <Text
+                className="text-muted"
+                style={ZAYMAX_DESIGN.typography.eyebrow}
+              >
                 {editingId
                   ? t("EINTRAG BEARBEITEN", "EDIT ENTRY")
                   : t("NEUER EINTRAG", "NEW ENTRY")}
               </Text>
               <TextInput
+                accessibilityLabel={
+                  editingId
+                    ? t(
+                        "Tagebucheintrag bearbeiten",
+                        "Edit journal entry",
+                        "Edytuj wpis z dziennika",
+                      )
+                    : t(
+                        "Neuer Tagebucheintrag",
+                        "New journal entry",
+                        "Nowy wpis w dzienniku",
+                      )
+                }
                 value={draft}
-                onChangeText={setDraft}
+                onChangeText={(value) => {
+                  composerGeneration.current += 1;
+                  setDraft(value);
+                }}
                 placeholder={t(
                   "Was möchtest du festhalten?",
                   "What would you like to remember?",
@@ -612,6 +799,7 @@ export default function JournalScreen() {
                   borderWidth: 1,
                   borderColor: colors.border,
                   borderRadius: ZAYMAX_DESIGN.radius.input,
+                  borderCurve: "continuous",
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                   paddingHorizontal: 14,
                   paddingVertical: 12,
@@ -621,17 +809,24 @@ export default function JournalScreen() {
                   textAlignVertical: "top",
                 }}
               />
-              <View className="mt-3 flex-row justify-end gap-2">
+              <View
+                className="mt-3 flex-row justify-end gap-2"
+                style={{ flexWrap: "wrap" }}
+              >
                 {editingId ? (
-                  <Pressable
+                  <MotionPressable
+                    accessibilityRole="button"
                     onPress={cancelEdit}
                     style={({ pressed }) => [
                       {
                         borderRadius: ZAYMAX_DESIGN.radius.round,
+                        borderCurve: "continuous",
                         borderWidth: 1,
                         borderColor: colors.border,
                         paddingHorizontal: 15,
                         paddingVertical: 11,
+                        minHeight: 44,
+                        maxWidth: "100%",
                         opacity: pressed ? 0.6 : 1,
                       },
                     ]}
@@ -639,9 +834,10 @@ export default function JournalScreen() {
                     <Text className="font-bold text-muted">
                       {t("Abbrechen", "Cancel")}
                     </Text>
-                  </Pressable>
+                  </MotionPressable>
                 ) : null}
-                <Pressable
+                <MotionPressable
+                  accessibilityRole="button"
                   accessibilityLabel={
                     editingId
                       ? t("Tagebucheintrag speichern", "Save journal entry")
@@ -651,22 +847,31 @@ export default function JournalScreen() {
                   style={({ pressed }) => [
                     {
                       borderRadius: ZAYMAX_DESIGN.radius.round,
+                      borderCurve: "continuous",
                       backgroundColor: ZAYMAX_DESIGN.colors.action,
                       paddingHorizontal: 18,
                       paddingVertical: 11,
+                      minHeight: 44,
+                      maxWidth: "100%",
                       opacity: pressed ? 0.7 : 1,
                     },
                   ]}
                 >
-                  <Text className="font-black text-background">
+                  <Text
+                    className="text-background"
+                    style={ZAYMAX_DESIGN.typography.button}
+                  >
                     {editingId
                       ? t("Speichern", "Save")
                       : t("Hinzufügen", "Add")}
                   </Text>
-                </Pressable>
+                </MotionPressable>
               </View>
             </Animated.View>
-            <Text className="mt-7 mb-3 text-xl font-black text-foreground">
+            <Text
+              className="mt-7 mb-3 text-foreground"
+              style={ZAYMAX_DESIGN.typography.sectionTitle}
+            >
               {t("Meine Einträge", "My entries")}
             </Text>
           </>
@@ -674,10 +879,13 @@ export default function JournalScreen() {
         ListEmptyComponent={
           <View
             className="flex-1 items-center justify-center border border-border bg-surface/40 p-7"
-            style={{ borderRadius: ZAYMAX_DESIGN.radius.card }}
+            style={{
+              borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderCurve: "continuous",
+            }}
           >
             <IconSymbol name="pencil" size={29} color={colors.foreground} />
-            <Text className="mt-4 text-lg font-black text-foreground">
+            <Text className="mt-4 text-center text-lg font-semibold text-foreground">
               {t("Dein Tagebuch ist noch leer", "Your journal is still empty")}
             </Text>
             <Text className="mt-2 text-center leading-5 text-muted">
@@ -690,8 +898,18 @@ export default function JournalScreen() {
         }
         renderItem={({ item, index }) => (
           <Animated.View
-            entering={FadeInDown.delay(Math.min(index * 40, 160)).duration(200)}
-            layout={Layout.duration(150)}
+            entering={
+              reduceMotion
+                ? undefined
+                : FadeInDown.delay(Math.min(index * 18, 54)).duration(
+                    ZAYMAX_DESIGN.motion.standard,
+                  )
+            }
+            layout={
+              reduceMotion
+                ? undefined
+                : Layout.duration(ZAYMAX_DESIGN.motion.quick)
+            }
             style={{ marginBottom: 10 }}
           >
             <View
@@ -700,6 +918,7 @@ export default function JournalScreen() {
                 position: "relative",
                 overflow: "hidden",
                 borderRadius: ZAYMAX_DESIGN.radius.nested,
+                borderCurve: "continuous",
                 borderWidth: 1,
                 borderColor:
                   editingId === item.id || item.lockScreenPinned
@@ -714,10 +933,13 @@ export default function JournalScreen() {
                 intensity={22}
                 radius={ZAYMAX_DESIGN.radius.nested}
               />
-              <Pressable
-                accessibilityLabel={t(
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={`${item.text}. ${formatJournalDate(item.updatedAt, locale)}`}
+                accessibilityHint={t(
                   "Tagebucheintrag bearbeiten",
                   "Edit journal entry",
+                  "Edytuj wpis z dziennika",
                 )}
                 onPress={() => beginEdit(item)}
                 style={({ pressed }) => [{ opacity: pressed ? 0.65 : 1 }]}
@@ -725,7 +947,10 @@ export default function JournalScreen() {
                 <Text className="text-base leading-6 text-foreground">
                   {item.text}
                 </Text>
-                <Text className="mt-3 text-xs text-muted">
+                <Text
+                  className="mt-3 text-muted"
+                  style={ZAYMAX_DESIGN.typography.caption}
+                >
                   {formatJournalDate(item.updatedAt, locale)} ·{" "}
                   {t(
                     "Tippen zum Bearbeiten",
@@ -733,13 +958,13 @@ export default function JournalScreen() {
                     "Dotknij, aby edytować",
                   )}
                 </Text>
-              </Pressable>
+              </MotionPressable>
               <View className="mt-4 flex-row items-center justify-between gap-3">
-                <Pressable
+                <MotionPressable
                   accessibilityRole="switch"
                   accessibilityState={{
                     checked: Boolean(item.lockScreenPinned),
-                    disabled: lockScreenBusyId === item.id,
+                    disabled: Boolean(lockScreenBusyId),
                   }}
                   accessibilityLabel={t(
                     "Notiz für Sperrbildschirm-Widget auswählen",
@@ -749,13 +974,15 @@ export default function JournalScreen() {
                   disabled={Boolean(lockScreenBusyId)}
                   onPress={() => void toggleLockScreenReminder(item)}
                   style={({ pressed }) => ({
-                    minHeight: 38,
+                    minHeight: 44,
                     flex: 1,
+                    minWidth: 0,
                     flexDirection: "row",
                     alignItems: "center",
                     justifyContent: "center",
                     gap: 7,
                     borderRadius: ZAYMAX_DESIGN.radius.round,
+                    borderCurve: "continuous",
                     borderWidth: 1,
                     borderColor: item.lockScreenPinned
                       ? colors.primary
@@ -764,11 +991,13 @@ export default function JournalScreen() {
                       ? `${colors.primary}20`
                       : colors.background,
                     paddingHorizontal: 12,
+                    paddingVertical: 10,
                     opacity:
                       lockScreenBusyId === item.id ? 0.45 : pressed ? 0.62 : 1,
                   })}
                 >
                   <IconSymbol
+                    style={{ flexShrink: 0 }}
                     name={item.lockScreenPinned ? "pin.fill" : "note.text"}
                     size={16}
                     color={
@@ -776,13 +1005,16 @@ export default function JournalScreen() {
                     }
                   />
                   <Text
-                    numberOfLines={1}
                     style={{
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: "center",
                       color: item.lockScreenPinned
                         ? colors.primary
                         : colors.foreground,
-                      fontSize: 12,
-                      fontWeight: "800",
+                      fontSize: 13,
+                      lineHeight: 19,
+                      fontWeight: "600",
                     }}
                   >
                     {item.lockScreenPinned
@@ -797,8 +1029,9 @@ export default function JournalScreen() {
                           "Pokaż w widżecie ekranu blokady",
                         )}
                   </Text>
-                </Pressable>
-                <Pressable
+                </MotionPressable>
+                <MotionPressable
+                  accessibilityRole="button"
                   accessibilityLabel={t(
                     "Tagebucheintrag löschen",
                     "Delete journal entry",
@@ -806,11 +1039,13 @@ export default function JournalScreen() {
                   )}
                   onPress={() => confirmDelete(item)}
                   style={({ pressed }) => ({
-                    width: 38,
-                    height: 38,
+                    width: 44,
+                    height: 44,
+                    flexShrink: 0,
                     alignItems: "center",
                     justifyContent: "center",
                     borderRadius: ZAYMAX_DESIGN.radius.round,
+                    borderCurve: "continuous",
                     borderWidth: 1,
                     borderColor: colors.border,
                     backgroundColor: colors.background,
@@ -822,7 +1057,7 @@ export default function JournalScreen() {
                     size={17}
                     color={colors.error}
                   />
-                </Pressable>
+                </MotionPressable>
               </View>
             </View>
           </Animated.View>
@@ -832,22 +1067,31 @@ export default function JournalScreen() {
       <Modal
         visible={dayModalVisible}
         transparent
-        animationType="fade"
-        onRequestClose={() => setDayModalVisible(false)}
+        animationType={reduceMotion ? "none" : "fade"}
+        onRequestClose={closeDaySelection}
       >
-        <View
-          style={{
-            flex: 1,
+        <ScrollView
+          testID="journal-days-scroll"
+          style={{ flex: 1, backgroundColor: ZAYMAX_DESIGN.colors.overlay }}
+          contentContainerStyle={{
+            flexGrow: 1,
             justifyContent: "center",
-            padding: 22,
-            backgroundColor: ZAYMAX_DESIGN.colors.overlay,
+            paddingHorizontal: 22,
+            paddingTop: insets.top + 22,
+            paddingBottom: insets.bottom + 22,
           }}
+          showsVerticalScrollIndicator={false}
         >
           <View
+            accessibilityViewIsModal
             style={{
+              width: "100%",
+              maxWidth: 480,
+              alignSelf: "center",
               position: "relative",
               overflow: "hidden",
               borderRadius: ZAYMAX_DESIGN.radius.hero,
+              borderCurve: "continuous",
               borderWidth: 1,
               borderColor: colors.border,
               backgroundColor: "transparent",
@@ -859,23 +1103,42 @@ export default function JournalScreen() {
               intensity={32}
               radius={ZAYMAX_DESIGN.radius.hero}
             />
-            <Text className="text-xs font-black uppercase tracking-[2px] text-muted">
+            <Text
+              className="text-muted"
+              style={ZAYMAX_DESIGN.typography.eyebrow}
+            >
               {t("TRAININGSWOCHE", "TRAINING WEEK")}
             </Text>
-            <Text className="mt-2 text-3xl font-black text-foreground">
+            <Text
+              className="mt-2 text-foreground"
+              style={ZAYMAX_DESIGN.typography.pageTitle}
+            >
               {t("Tage auswählen", "Select days")}
             </Text>
-            <Text className="mt-2 text-sm leading-5 text-muted">
+            <Text
+              className="mt-2 text-muted"
+              style={ZAYMAX_DESIGN.typography.body}
+            >
               {t(
                 "Wähle alle Tage aus, an denen du normalerweise trainieren möchtest.",
                 "Select every day on which you usually want to train.",
+              )}
+            </Text>
+            <Text
+              className="mt-2 text-muted"
+              style={ZAYMAX_DESIGN.typography.caption}
+            >
+              {t(
+                "Dein erster Serienplan beginnt heute. Spätere Änderungen für deine Serie gelten ab morgen – auch wenn du alle Tage abwählst.",
+                "Your first streak plan starts today. Later changes apply to your streak from tomorrow, even if you deselect every day.",
+                "Pierwszy plan serii zaczyna się dziś. Późniejsze zmiany obowiązują od jutra, nawet jeśli odznaczysz wszystkie dni.",
               )}
             </Text>
             <View className="mt-5 gap-2">
               {WEEKDAYS.map((day) => {
                 const selected = pendingDays.includes(day.value);
                 return (
-                  <Pressable
+                  <MotionPressable
                     key={day.value}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: selected }}
@@ -888,38 +1151,45 @@ export default function JournalScreen() {
                         alignItems: "center",
                         justifyContent: "space-between",
                         borderRadius: ZAYMAX_DESIGN.radius.nested,
+                        borderCurve: "continuous",
                         borderWidth: 1,
                         borderColor: selected ? colors.primary : colors.border,
                         backgroundColor: selected
                           ? colors.primary
                           : colors.background,
                         paddingHorizontal: 14,
+                        paddingVertical: 12,
+                        gap: 8,
                         opacity: pressed ? 0.65 : 1,
                       },
                     ]}
                   >
                     <Text
                       style={{
+                        flex: 1,
+                        minWidth: 0,
                         color: selected ? colors.background : colors.foreground,
-                        fontWeight: "800",
+                        fontWeight: "600",
                       }}
                     >
                       {t(day.de, day.en, day.pl)}
                     </Text>
                     <Text
                       style={{
+                        flexShrink: 0,
                         color: selected ? colors.background : colors.muted,
                         fontSize: 16,
-                        fontWeight: "900",
+                        fontWeight: "700",
                       }}
                     >
                       {selected ? "✓" : ""}
                     </Text>
-                  </Pressable>
+                  </MotionPressable>
                 );
               })}
             </View>
-            <Pressable
+            <MotionPressable
+              accessibilityRole="button"
               accessibilityLabel={t(
                 "Trainingstage bestätigen",
                 "Confirm training days",
@@ -929,35 +1199,46 @@ export default function JournalScreen() {
                 {
                   marginTop: 16,
                   borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
                   backgroundColor: ZAYMAX_DESIGN.colors.action,
                   paddingVertical: 14,
+                  paddingHorizontal: 12,
                   opacity: pressed ? 0.7 : 1,
                 },
               ]}
             >
-              <Text className="text-center font-black tracking-[0.4px] text-background">
+              <Text
+                className="text-center text-background"
+                style={ZAYMAX_DESIGN.typography.button}
+              >
                 {t("Auswählen", "Select")}
               </Text>
-            </Pressable>
-            <Pressable
+            </MotionPressable>
+            <MotionPressable
+              accessibilityRole="button"
               onPress={() => {
                 hapticTap();
-                setDayModalVisible(false);
+                closeDaySelection();
               }}
               style={({ pressed }) => [
                 {
                   marginTop: 8,
                   paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  minHeight: 44,
                   opacity: pressed ? 0.55 : 1,
                 },
               ]}
             >
-              <Text className="text-center font-semibold text-muted">
+              <Text
+                className="text-center text-muted"
+                style={ZAYMAX_DESIGN.typography.button}
+              >
                 {t("Abbrechen", "Cancel")}
               </Text>
-            </Pressable>
+            </MotionPressable>
           </View>
-        </View>
+        </ScrollView>
       </Modal>
     </ScreenContainer>
   );

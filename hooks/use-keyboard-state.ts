@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Keyboard, Platform } from "react-native";
 
 /** Shared by floating controls so they agree on the space above the keyboard. */
-export function useKeyboardState() {
+export function useKeyboardState({ waitForDidHide = false } = {}) {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [isVisible, setIsVisible] = useState(false);
 
@@ -18,7 +18,9 @@ export function useKeyboardState() {
       };
       const handleFocusIn = (event: FocusEvent) => {
         if (blurTimeout) clearTimeout(blurTimeout);
-        if (isTextField(event.target)) setIsVisible(true);
+        // Moving from an input to a button cancels the deferred blur as well.
+        // Always resolve the new target, or the tab bar stays hidden forever.
+        setIsVisible(isTextField(event.target));
       };
       const handleFocusOut = () => {
         if (blurTimeout) clearTimeout(blurTimeout);
@@ -36,27 +38,42 @@ export function useKeyboardState() {
       };
     }
 
-    setIsVisible(Keyboard.isVisible());
+    let visible = Keyboard.isVisible();
+    setIsVisible(visible);
     setKeyboardHeight(Keyboard.metrics()?.height ?? 0);
     const show = Keyboard.addListener(
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
       (event) => {
+        visible = true;
         setKeyboardHeight(event.endCoordinates?.height ?? 0);
         setIsVisible(true);
       },
     );
     const hide = Keyboard.addListener(
-      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide",
+      Platform.OS === "ios" && !waitForDidHide
+        ? "keyboardWillHide"
+        : "keyboardDidHide",
       () => {
+        visible = false;
         setIsVisible(false);
         setKeyboardHeight(0);
       },
     );
+    // iOS may resize a visible keyboard (type/predictive bar/rotation) without
+    // showing it again. Follow its frame, but leave show/hide timing in charge
+    // of visibility so a late frame event cannot resurrect floating controls.
+    const frame =
+      Platform.OS === "ios"
+        ? Keyboard.addListener("keyboardWillChangeFrame", (event) => {
+            if (visible) setKeyboardHeight(event.endCoordinates?.height ?? 0);
+          })
+        : undefined;
     return () => {
       show.remove();
       hide.remove();
+      frame?.remove();
     };
-  }, []);
+  }, [waitForDidHide]);
 
   return { keyboardHeight, isVisible };
 }

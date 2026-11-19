@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { isValidBirthDate } from "./profile";
+import {
+  isTrainingStreakPlan,
+  TRAINING_STREAK_PLAN_KEY,
+} from "./training-streaks";
 
 const id = z.string().min(1);
 const date = z.string().refine((value) => Number.isFinite(Date.parse(value)));
@@ -130,6 +134,15 @@ const schemas: Record<string, z.ZodTypeAny> = {
     .object({
       restSeconds: z.number().finite().min(15).max(600).optional(),
       weightUnit: z.enum(["kg", "lbs"]).optional(),
+      hapticsEnabled: z.boolean().optional(),
+      restTimerEnabled: z.boolean().optional(),
+      soundsEnabled: z.boolean().optional(),
+      soundTheme: z.enum(["silk", "bloom", "glass"]).optional(),
+      soundSetComplete: z.boolean().optional(),
+      soundImprovement: z.boolean().optional(),
+      soundRestComplete: z.boolean().optional(),
+      soundWorkoutComplete: z.boolean().optional(),
+      soundRestInBackground: z.boolean().optional(),
     })
     .passthrough(),
   "zaymax.profile.v1": z
@@ -169,10 +182,15 @@ const schemas: Record<string, z.ZodTypeAny> = {
 };
 
 export function isValidBackupValue(key: string, raw: string): boolean {
+  if (key === TRAINING_STREAK_PLAN_KEY) {
+    try {
+      return isTrainingStreakPlan(JSON.parse(raw));
+    } catch {
+      return false;
+    }
+  }
   // These existing storage values are plain strings, not JSON documents.
   if (key === "zaymax.language.v1") return ["de", "en", "pl"].includes(raw);
-  if (key === "zaymax.healthkit.steps.connected.v1")
-    return ["0", "1"].includes(raw);
   if (key === "zaymax.birthday-celebration.v1") {
     return /^\d{4}-\d{4}-\d{2}-\d{2}$/.test(raw);
   }

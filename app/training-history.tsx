@@ -1,5 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
-import { FlatList, Pressable, Text, View } from "react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
@@ -13,6 +20,7 @@ import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import {
   displayWeight,
   formatDateTime,
+  getWorkoutDataGeneration,
   loadSettings,
   loadWorkoutHistory,
   type WeightUnit,
@@ -21,6 +29,7 @@ import {
 import { useColors } from "@/hooks/use-colors";
 import { hapticTap } from "@/lib/haptics";
 import { useLanguage, type AppLanguage } from "@/lib/i18n";
+import { useGlassPreferences } from "@/lib/glass-preferences";
 import { formatWorkoutDuration } from "@/lib/workout-duration";
 import { formatHistoryVolume, withHistorySummary } from "@/lib/workout-history";
 
@@ -29,24 +38,56 @@ const PROGRESS_GOLD = ZAYMAX_DESIGN.colors.gold;
 export default function TrainingHistoryScreen() {
   const colors = useColors("dark");
   const { locale, t } = useLanguage();
+  const { reduceMotion } = useGlassPreferences();
   const router = useRouter();
   const [history, setHistory] = useState<WorkoutHistoryEntry[]>([]);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
+  const refreshGeneration = useRef(0);
+  const displayedDataGeneration = useRef(getWorkoutDataGeneration());
 
   const refresh = useCallback(async () => {
-    const [entries, settings] = await Promise.all([
-      loadWorkoutHistory(),
-      loadSettings(),
-    ]);
-    setHistory(entries.map(withHistorySummary));
-    setWeightUnit(settings.weightUnit);
+    const generation = ++refreshGeneration.current;
+    const dataGeneration = getWorkoutDataGeneration();
+    const clearReplacedHistory = () => {
+      const currentDataGeneration = getWorkoutDataGeneration();
+      if (
+        generation !== refreshGeneration.current ||
+        displayedDataGeneration.current === currentDataGeneration
+      ) {
+        return;
+      }
+      displayedDataGeneration.current = currentDataGeneration;
+      setHistory([]);
+      setWeightUnit("kg");
+    };
+    clearReplacedHistory();
+    try {
+      const [entries, settings] = await Promise.all([
+        loadWorkoutHistory(),
+        loadSettings(),
+      ]);
+      if (
+        generation !== refreshGeneration.current ||
+        dataGeneration !== getWorkoutDataGeneration()
+      ) {
+        return;
+      }
+      setHistory(entries.map(withHistorySummary));
+      setWeightUnit(settings.weightUnit);
+    } finally {
+      // Replacement also invalidates cached history when the read rejects.
+      clearReplacedHistory();
+    }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       void refresh().catch(() => {
-        // Keep the last rendered history if local storage is temporarily unavailable.
+        // Same-generation history survives a temporary local-storage failure.
       });
+      return () => {
+        refreshGeneration.current += 1;
+      };
     }, [refresh]),
   );
 
@@ -102,16 +143,25 @@ export default function TrainingHistoryScreen() {
                 >
                   <GoldAccent />
                   <Text
-                    className="text-xs font-black uppercase tracking-[2px] text-muted"
-                    style={{ flexShrink: 1 }}
+                    className="text-muted"
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.eyebrow,
+                      flexShrink: 1,
+                    }}
                   >
                     {t("DEINE LEISTUNG", "YOUR PERFORMANCE")}
                   </Text>
                 </View>
-                <Text className="mt-1 text-3xl font-black text-foreground">
+                <Text
+                  className="mt-1 text-foreground"
+                  style={ZAYMAX_DESIGN.typography.pageTitle}
+                >
                   {t("Historie", "History")}
                 </Text>
-                <Text className="mt-2 text-base text-muted">
+                <Text
+                  className="mt-2 text-muted"
+                  style={ZAYMAX_DESIGN.typography.body}
+                >
                   {t(
                     "Deine Entwicklung auf einen Blick.",
                     "Your development at a glance.",
@@ -134,7 +184,10 @@ export default function TrainingHistoryScreen() {
               />
             ) : null}
             {history.length ? (
-              <Text className="mt-8 mb-3 text-xl font-black text-foreground">
+              <Text
+                className="mt-8 mb-3 text-foreground"
+                style={ZAYMAX_DESIGN.typography.sectionTitle}
+              >
                 {t("Letzte Trainings", "Recent workouts")}
               </Text>
             ) : null}
@@ -142,12 +195,17 @@ export default function TrainingHistoryScreen() {
         }
         ListEmptyComponent={
           <Animated.View
-            entering={FadeIn.duration(300)}
-            className="flex-1 items-center justify-center bg-surface/80 p-7"
+            entering={reduceMotion ? undefined : FadeIn.duration(300)}
+            className="bg-surface/80"
             style={{
-              borderWidth: 1,
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 28,
+              borderWidth: StyleSheet.hairlineWidth,
               borderColor: colors.border,
               borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderCurve: "continuous",
             }}
           >
             <View className="h-14 w-14 items-center justify-center rounded-full bg-background">
@@ -157,7 +215,7 @@ export default function TrainingHistoryScreen() {
                 color={colors.foreground}
               />
             </View>
-            <Text className="mt-4 text-center text-lg font-black text-foreground">
+            <Text className="mt-4 text-center text-lg font-semibold text-foreground">
               {t("Noch keine Einträge", "No entries yet")}
             </Text>
             <Text className="mt-2 text-center leading-5 text-muted">
@@ -202,6 +260,7 @@ function HistoryOverview({
   colors: any;
 }) {
   const { locale, t } = useLanguage();
+  const { reduceMotion } = useGlassPreferences();
   const recent = history.slice(0, 7).reverse();
   const values = recent.map((entry) => entry.totalVolumeKg ?? 0);
   const max = Math.max(1, ...values);
@@ -222,12 +281,17 @@ function HistoryOverview({
 
   return (
     <Animated.View
-      entering={FadeIn.duration(ZAYMAX_DESIGN.motion.standard)}
+      entering={
+        reduceMotion
+          ? undefined
+          : FadeIn.duration(ZAYMAX_DESIGN.motion.standard)
+      }
       style={{
         position: "relative",
         overflow: "hidden",
         borderRadius: ZAYMAX_DESIGN.radius.hero,
-        borderWidth: 1,
+        borderCurve: "continuous",
+        borderWidth: StyleSheet.hairlineWidth,
         borderColor: colors.border,
         backgroundColor: "transparent",
         padding: 18,
@@ -235,7 +299,7 @@ function HistoryOverview({
       }}
     >
       <GlassMaterial raised intensity={28} radius={ZAYMAX_DESIGN.radius.hero} />
-      <Text className="text-[10px] font-black uppercase tracking-[2.5px] text-muted">
+      <Text className="text-muted" style={ZAYMAX_DESIGN.typography.eyebrow}>
         {t("ÜBERSICHT", "OVERVIEW")}
       </Text>
       <View className="mt-4 flex-row flex-wrap gap-2">
@@ -265,6 +329,7 @@ function HistoryOverview({
           marginTop: 17,
           height: 92,
           borderRadius: ZAYMAX_DESIGN.radius.nested,
+          borderCurve: "continuous",
           backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
           overflow: "hidden",
           paddingHorizontal: 6,
@@ -288,6 +353,7 @@ function HistoryOverview({
               fill="none"
               stroke={colors.foreground}
               strokeWidth="2.5"
+              strokeOpacity={0.45}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -303,14 +369,20 @@ function HistoryOverview({
                 key={`${value}-${index}`}
                 cx={x}
                 cy={y}
-                r={index === values.length - 1 ? 4.5 : 3.5}
-                fill={colors.foreground}
+                r={index === values.length - 1 ? 4.5 : 3}
+                fill={
+                  index === values.length - 1 ? colors.foreground : colors.muted
+                }
+                fillOpacity={index === values.length - 1 ? 1 : 0.55}
               />
             );
           })}
         </Svg>
       </View>
-      <Text className="mt-3 text-xs text-muted">
+      <Text
+        className="mt-3 text-muted"
+        style={ZAYMAX_DESIGN.typography.caption}
+      >
         {t(
           "Volumen der letzten sieben Trainings",
           "Volume across your last seven workouts",
@@ -333,23 +405,33 @@ function HistoryMetric({
   colors: any;
   accent?: boolean;
 }) {
+  const { fontScale } = useWindowDimensions();
   return (
     <View
+      testID="history-overview-metric"
       style={{
-        flex: 1,
-        minWidth: 86,
+        flexBasis: 110 * Math.max(1, fontScale),
+        flexGrow: 1,
+        minWidth: 0,
+        maxWidth: "100%",
         minHeight: 62,
         justifyContent: "center",
         borderRadius: ZAYMAX_DESIGN.radius.nested,
-        borderWidth: 1,
-        borderColor: colors.border,
+        borderCurve: "continuous",
         backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
         paddingHorizontal: 10,
         paddingVertical: 10,
       }}
     >
-      <Text style={{ color: colors.muted, fontSize: 9, fontWeight: "800" }}>
-        {label.toUpperCase()}
+      <Text
+        style={{
+          color: colors.muted,
+          fontSize: 13,
+          fontWeight: "500",
+          lineHeight: 19,
+        }}
+      >
+        {label}
       </Text>
       <View
         style={{
@@ -362,8 +444,10 @@ function HistoryMetric({
         <Text
           style={{
             color: colors.foreground,
-            fontSize: value.length > 8 ? 14 : 18,
-            fontWeight: "900",
+            fontSize: 18,
+            lineHeight: 24,
+            fontWeight: "600",
+            fontVariant: ["tabular-nums"],
             flexShrink: 1,
           }}
         >
@@ -372,7 +456,14 @@ function HistoryMetric({
         {accent ? <GoldAccent variant="dot" /> : null}
       </View>
       {suffix ? (
-        <Text style={{ marginTop: 2, color: colors.muted, fontSize: 11 }}>
+        <Text
+          style={{
+            marginTop: 2,
+            color: colors.muted,
+            fontSize: 12,
+            lineHeight: 17,
+          }}
+        >
           {suffix}
         </Text>
       ) : null}
@@ -396,72 +487,134 @@ function HistoryCard({
   onOpenExercise: (exerciseId: string, name: string) => void;
 }) {
   const { language, t } = useLanguage();
+  const { reduceMotion } = useGlassPreferences();
   const totalSets = entry.exercises.reduce(
     (sum, exercise) => sum + exercise.sets.length,
     0,
   );
   return (
     <Animated.View
-      entering={FadeInDown.delay(Math.min(index * 35, 140)).duration(
-        ZAYMAX_DESIGN.motion.standard,
-      )}
-      className="mb-4 bg-surface"
+      entering={
+        reduceMotion
+          ? undefined
+          : FadeInDown.delay(Math.min(index * 35, 140)).duration(
+              ZAYMAX_DESIGN.motion.standard,
+            )
+      }
       style={{
+        marginBottom: 16,
         position: "relative",
         overflow: "hidden",
-        borderWidth: 1,
+        borderWidth: StyleSheet.hairlineWidth,
         borderColor: colors.border,
         borderRadius: ZAYMAX_DESIGN.radius.card,
+        borderCurve: "continuous",
         backgroundColor: "transparent",
         padding: 16,
       }}
     >
       <GlassMaterial intensity={24} />
-      <View className="flex-row items-start justify-between">
-        <View className="flex-1 pr-3">
-          <Text className="text-xl font-black text-foreground">
+      <View
+        testID="history-session-header"
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "flex-start",
+          columnGap: 12,
+          rowGap: 8,
+        }}
+      >
+        <View
+          style={{ flexBasis: 180, flexGrow: 1, minWidth: 0, maxWidth: "100%" }}
+        >
+          <Text
+            testID="history-workout-title"
+            className="text-foreground"
+            style={{
+              ...ZAYMAX_DESIGN.typography.sectionTitle,
+              fontSize: 22,
+              lineHeight: 28,
+            }}
+          >
             {entry.workoutTitle}
           </Text>
-          <Text className="mt-1 text-sm text-muted">
+          <Text
+            testID="history-session-date"
+            style={{
+              marginTop: 6,
+              color: colors.foreground,
+              fontSize: 14,
+              lineHeight: 20,
+              fontWeight: "500",
+            }}
+          >
             {formatDateTime(entry.completedAt, locale)}
           </Text>
           {entry.effort ? (
-            <Text className="mt-2 text-xs font-black uppercase tracking-[1.5px] text-foreground">
+            <Text
+              className="mt-2 text-muted"
+              style={ZAYMAX_DESIGN.typography.caption}
+            >
               {t("Gefühl", "Feeling")} · {effortLabel(entry.effort, language)}
             </Text>
           ) : null}
         </View>
-        <View
+        <Text
+          className="text-muted"
           style={{
-            borderRadius: ZAYMAX_DESIGN.radius.round,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
+            ...ZAYMAX_DESIGN.typography.caption,
+            flexShrink: 1,
+            maxWidth: "100%",
+            paddingTop: 4,
           }}
         >
-          <Text className="text-xs font-bold text-foreground">
-            {totalSets}{" "}
-            {totalSets === 1 ? t("Satz", "set") : t("Sätze", "sets")}
-          </Text>
-        </View>
+          {totalSets} {totalSets === 1 ? t("Satz", "set") : t("Sätze", "sets")}
+        </Text>
       </View>
       {entry.durationSeconds ||
       entry.totalVolumeKg ||
       entry.improvementCount ||
       entry.personalBestCount ? (
-        <Text className="mt-3 text-xs font-semibold text-muted">
-          {entry.durationSeconds
-            ? formatWorkoutDuration(entry.durationSeconds, language)
-            : "—"}{" "}
-          ·{" "}
-          {entry.totalVolumeKg
-            ? displayWeight(entry.totalVolumeKg, unit)
-            : `0 ${unit}`}{" "}
-          {t("Volumen", "volume")} · {entry.improvementCount ?? 0}{" "}
-          {t("gesteigert", "improved")} · {entry.personalBestCount ?? 0} PR
-        </Text>
+        <View
+          testID="history-session-details"
+          style={{
+            marginTop: 16,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            columnGap: 18,
+            rowGap: 12,
+          }}
+        >
+          <HistoryDetail
+            label={t("Dauer", "Duration", "Czas")}
+            value={
+              entry.durationSeconds
+                ? formatWorkoutDuration(entry.durationSeconds, language)
+                : "—"
+            }
+            colors={colors}
+          />
+          <HistoryDetail
+            label={t("Volumen", "Volume", "Objętość")}
+            value={
+              entry.totalVolumeKg
+                ? displayWeight(entry.totalVolumeKg, unit)
+                : `0 ${unit}`
+            }
+            colors={colors}
+          />
+          <HistoryDetail
+            label={t("gesteigert", "improved", "poprawiono")}
+            value={String(entry.improvementCount ?? 0)}
+            colors={colors}
+          />
+          <HistoryDetail
+            label="PR"
+            value={String(entry.personalBestCount ?? 0)}
+            colors={colors}
+            accent={!!entry.personalBestCount}
+          />
+        </View>
       ) : null}
 
       {entry.exercises.length ? (
@@ -475,12 +628,16 @@ function HistoryCard({
                 <Text className="font-bold text-foreground">
                   {exercise.name}
                 </Text>
-                <Text className="mt-1 text-xs font-black uppercase tracking-[1.4px] text-muted">
+                <Text
+                  className="mt-1 text-muted"
+                  style={ZAYMAX_DESIGN.typography.caption}
+                >
                   {t("Übersprungen", "Skipped", "Pominięto")}
                 </Text>
               </View>
             ) : (
               <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={t(
                   `Fortschritt für ${exercise.name} öffnen`,
                   `Open progress for ${exercise.name}`,
@@ -495,15 +652,19 @@ function HistoryCard({
                     flexDirection: "row",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    minHeight: 44,
                     opacity: pressed ? 0.55 : 1,
                   },
                 ]}
               >
-                <View>
+                <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
                   <Text className="font-bold text-foreground">
                     {exercise.name}
                   </Text>
-                  <Text className="mt-1 text-xs text-muted">
+                  <Text
+                    className="mt-1 text-muted"
+                    style={ZAYMAX_DESIGN.typography.caption}
+                  >
                     {t(
                       "Übungsfortschritt ansehen",
                       "View exercise progress",
@@ -523,7 +684,8 @@ function HistoryCard({
                 style={{
                   marginTop: 12,
                   borderRadius: ZAYMAX_DESIGN.radius.nested,
-                  borderWidth: 1,
+                  borderCurve: "continuous",
+                  borderWidth: StyleSheet.hairlineWidth,
                   borderColor: colors.border,
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                   padding: 13,
@@ -538,13 +700,17 @@ function HistoryCard({
                 {exercise.sets.map((set) => (
                   <View
                     key={`${exercise.exerciseId}-${set.setNumber}`}
-                    className="flex-row items-start justify-between border border-border px-3 py-3"
+                    className="flex-row items-start justify-between px-3 py-3"
                     style={{
                       borderRadius: ZAYMAX_DESIGN.radius.nested,
+                      borderCurve: "continuous",
                       backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                     }}
                   >
-                    <Text className="text-sm font-semibold text-muted">
+                    <Text
+                      className="text-sm font-semibold text-muted"
+                      style={{ marginRight: 8 }}
+                    >
                       {t("Satz", "Set")} {set.setNumber}
                     </Text>
                     <View style={{ alignItems: "flex-end", flexShrink: 1 }}>
@@ -559,10 +725,14 @@ function HistoryCard({
                       set.repsPersonalBest ||
                       set.weightPersonalBest ? (
                         <View
+                          testID="history-set-achievements"
                           style={{
                             marginTop: 7,
                             flexDirection: "row",
+                            flexWrap: "wrap",
                             alignItems: "center",
+                            justifyContent: "flex-end",
+                            maxWidth: "100%",
                             gap: 9,
                           }}
                         >
@@ -583,7 +753,7 @@ function HistoryCard({
                               style={{
                                 color: PROGRESS_GOLD,
                                 fontSize: 11,
-                                fontWeight: "900",
+                                fontWeight: "700",
                               }}
                             >
                               PR
@@ -610,6 +780,49 @@ function HistoryCard({
   );
 }
 
+function HistoryDetail({
+  label,
+  value,
+  colors,
+  accent = false,
+}: {
+  label: string;
+  value: string;
+  colors: any;
+  accent?: boolean;
+}) {
+  const { fontScale } = useWindowDimensions();
+  return (
+    <View
+      testID="history-detail-item"
+      style={{
+        flexBasis: 100 * Math.max(1, fontScale),
+        flexGrow: 1,
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
+    >
+      <Text
+        style={{ ...ZAYMAX_DESIGN.typography.caption, color: colors.muted }}
+      >
+        {label}
+      </Text>
+      <Text
+        style={{
+          marginTop: 3,
+          fontSize: 15,
+          lineHeight: 22,
+          fontWeight: "600",
+          fontVariant: ["tabular-nums"],
+          color: accent ? PROGRESS_GOLD : colors.foreground,
+        }}
+      >
+        {value}
+      </Text>
+    </View>
+  );
+}
+
 function effortLabel(effort: "leicht" | "gut" | "hart", language: AppLanguage) {
   if (language === "de") {
     return { leicht: "Leicht", gut: "Gut", hart: "Hart" }[effort];
@@ -628,14 +841,22 @@ function HistoryProgressMark({
   value: string;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        maxWidth: "100%",
+        flexShrink: 1,
+      }}
+    >
       <IconSymbol name={icon} size={15} color={PROGRESS_GOLD} />
       <Text
         style={{
           marginLeft: 4,
           color: PROGRESS_GOLD,
           fontSize: 12,
-          fontWeight: "800",
+          fontWeight: "600",
+          flexShrink: 1,
         }}
       >
         {value}

@@ -1,0 +1,24 @@
+{
+  "alternates": [
+    {
+      "id": "graphite",
+      "nativeName": "ZaymaxGraphite",
+      "file": "graphite.png"
+    },
+    {
+      "id": "champagne",
+      "nativeName": "ZaymaxChampagne",
+      "file": "champagne.png"
+    },
+    {
+      "id": "wordmark-carbon",
+      "nativeName": "ZaymaxWordmarkCarbon",
+      "file": "wordmark-carbon.png"
+    },
+    {
+      "id": "wordmark-gold",
+      "nativeName": "ZaymaxWordmarkGold",
+      "file": "wordmark-gold.png"
+    }
+  ]
+}

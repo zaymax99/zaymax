@@ -1,5 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import {
+  getProfileGeneration,
+  ProfileTaskSupersededError,
+  runProfileTask,
+} from "./profile-tasks";
+
 export type UserProfile = {
   weightKg?: number;
   heightCm?: number;
@@ -26,13 +32,31 @@ export async function loadProfile(): Promise<UserProfile> {
   }
 }
 
-export async function saveProfile(profile: UserProfile) {
+export async function saveProfile(
+  profile: UserProfile,
+  generation = getProfileGeneration(),
+) {
   const normalized = normalizeProfile({
     ...profile,
     updatedAt: new Date().toISOString(),
   });
-  await AsyncStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(normalized));
-  return normalized;
+  try {
+    return await runProfileTask(
+      async () => {
+        await AsyncStorage.setItem(
+          PROFILE_STORAGE_KEY,
+          JSON.stringify(normalized),
+        );
+        return normalized;
+      },
+      { generation },
+    );
+  } catch (error) {
+    // Editors treat an authoritative reset/import as cancellation, then reload
+    // the replacement profile instead of showing a misleading storage error.
+    if (error instanceof ProfileTaskSupersededError) return undefined;
+    throw error;
+  }
 }
 
 export function normalizeProfile(profile: Partial<UserProfile>): UserProfile {
@@ -60,9 +84,11 @@ export function normalizeProfile(profile: Partial<UserProfile>): UserProfile {
 export function parseDecimalInput(value: string) {
   const normalized = value
     .trim()
-    .replace(",", ".")
-    .replace(/[^0-9.]/g, "");
-  const parsed = Number(normalized);
+    .replace(/\s*(?:kg|cm)$/i, "")
+    .trim();
+  if (!/^\d+(?:[.,]\d+)?$/.test(normalized)) return 0;
+  const decimal = normalized.replace(",", ".");
+  const parsed = Number(decimal);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
@@ -84,17 +110,25 @@ export function formatBirthDateInput(value?: string) {
   return `${day}.${month}.${year}`;
 }
 
-export function isValidBirthDate(value?: string): value is string {
+export function isValidBirthDate(
+  value?: string,
+  now = new Date(),
+): value is string {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return false;
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
-  const today = new Date();
+  const notAfterToday =
+    year < now.getFullYear() ||
+    (year === now.getFullYear() &&
+      (month < now.getMonth() + 1 ||
+        (month === now.getMonth() + 1 && day <= now.getDate())));
   return (
     year >= 1900 &&
     date.getUTCFullYear() === year &&
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day &&
-    date.getTime() <= today.getTime()
+    notAfterToday
   );
 }
 
@@ -110,7 +144,7 @@ export function formatBirthDate(value?: string, locale = "de-DE") {
 }
 
 export function calculateAge(value?: string, now = new Date()) {
-  if (!isValidBirthDate(value)) return undefined;
+  if (!isValidBirthDate(value, now)) return undefined;
   const [year, month, day] = value.split("-").map(Number);
   let age = now.getFullYear() - year;
   if (
@@ -125,9 +159,18 @@ export function calculateAge(value?: string, now = new Date()) {
 export function calculateBmi(
   profile: Pick<UserProfile, "weightKg" | "heightCm">,
 ) {
-  if (!profile.weightKg || !profile.heightCm) return undefined;
-  const meters = profile.heightCm / 100;
-  return Number((profile.weightKg / (meters * meters)).toFixed(1));
+  const weightKg = Number(profile.weightKg);
+  const heightCm = Number(profile.heightCm);
+  if (
+    !Number.isFinite(weightKg) ||
+    !Number.isFinite(heightCm) ||
+    weightKg <= 0 ||
+    heightCm <= 0
+  )
+    return undefined;
+  const meters = heightCm / 100;
+  const bmi = weightKg / (meters * meters);
+  return Number.isFinite(bmi) ? Number(bmi.toFixed(1)) : undefined;
 }
 
 export function bmiLevel(bmi: number): BmiLevel {
@@ -147,7 +190,7 @@ export function bmiMarkerPosition(bmi: number) {
 }
 
 export function isBirthdayToday(value?: string, now = new Date()) {
-  if (!isValidBirthDate(value)) return false;
+  if (!isValidBirthDate(value, now)) return false;
   const [, month, day] = value.split("-").map(Number);
   return month === now.getMonth() + 1 && day === now.getDate();
 }

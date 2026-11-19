@@ -2,6 +2,7 @@ import { requireOptionalNativeModule } from "expo";
 import { BlurView } from "expo-blur";
 import { Platform, StyleSheet, View, type ViewProps } from "react-native";
 
+import { GlassReflection } from "@/components/glass-reflection";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import { loadSupportedGlass } from "@/lib/liquid-glass";
@@ -27,6 +28,26 @@ type LiquidGlassSurfaceProps = ViewProps & {
   isInteractive?: boolean;
 };
 
+/** Matches the material actually rendered, including accessibility fallbacks. */
+export function useNativeGlassEnabled() {
+  const { reduceTransparency, highContrast } = useGlassPreferences();
+  return !!nativeGlass?.GlassView && !reduceTransparency && !highContrast;
+}
+
+/** One native effect container for adjacent controls, not another glass layer. */
+export function GlassControlGroup({ children, ...props }: ViewProps) {
+  const enabled = useNativeGlassEnabled();
+  const NativeContainer = nativeGlass?.GlassContainer;
+  if (enabled && NativeContainer) {
+    return (
+      <NativeContainer {...props} spacing={4}>
+        {children}
+      </NativeContainer>
+    );
+  }
+  return <View {...props}>{children}</View>;
+}
+
 /** Navigation/control material. Content cards continue to use GlassMaterial. */
 export function LiquidGlassSurface({
   children,
@@ -35,7 +56,8 @@ export function LiquidGlassSurface({
   style,
   ...props
 }: LiquidGlassSurfaceProps) {
-  const { reduceTransparency, highContrast } = useGlassPreferences();
+  const { reduceTransparency, highContrast, reduceMotion } =
+    useGlassPreferences();
   const opaque = reduceTransparency || highContrast;
   const NativeGlassView = nativeGlass?.GlassView;
 
@@ -45,7 +67,7 @@ export function LiquidGlassSurface({
         {...props}
         glassEffectStyle="regular"
         colorScheme="dark"
-        isInteractive={isInteractive}
+        isInteractive={isInteractive && !reduceMotion}
         style={[{ borderRadius: radius, borderCurve: "continuous" }, style]}
       >
         {children}
@@ -66,9 +88,8 @@ export function LiquidGlassSurface({
           styles.fallback,
           {
             borderRadius: radius,
-            borderColor: highContrast
-              ? "#8E8E93"
-              : ZAYMAX_DESIGN.colors.borderStrong,
+            borderCurve: "continuous",
+            borderColor: highContrast ? "#8E8E93" : ZAYMAX_DESIGN.colors.border,
             backgroundColor: opaque ? "#222225" : "transparent",
           },
         ]}
@@ -81,7 +102,7 @@ export function LiquidGlassSurface({
               style={StyleSheet.absoluteFill}
             />
             <View style={[StyleSheet.absoluteFill, styles.smoke]} />
-            <View style={styles.reflection} />
+            <GlassReflection height={48} />
           </>
         )}
       </View>
@@ -96,13 +117,5 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,
   },
-  smoke: { backgroundColor: "rgba(25, 25, 29, 0.46)" },
-  reflection: {
-    position: "absolute",
-    top: 0,
-    left: "14%",
-    right: "14%",
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255, 255, 255, 0.26)",
-  },
+  smoke: { backgroundColor: "rgba(18, 18, 21, 0.36)" },
 });

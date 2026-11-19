@@ -1,7 +1,7 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { SymbolWeight, SymbolViewProps } from "expo-symbols";
-import { ComponentProps } from "react";
-import { OpaqueColorValue, type StyleProp, type TextStyle } from "react-native";
+import type { SymbolWeight, SymbolViewProps } from "expo-symbols";
+import type { ComponentProps } from "react";
+import type { OpaqueColorValue, StyleProp, TextStyle } from "react-native";
 
 type IconMapping = Record<
   SymbolViewProps["name"],
@@ -16,6 +16,8 @@ const MAPPING = {
   "gearshape.fill": "settings",
   "chevron.right": "chevron-right",
   "chevron.left": "chevron-left",
+  "chevron.up": "keyboard-arrow-up",
+  "chevron.down": "keyboard-arrow-down",
   "arrow.up": "keyboard-arrow-up",
   "arrow.down": "keyboard-arrow-down",
   "trash.fill": "delete-outline",
@@ -38,10 +40,21 @@ const MAPPING = {
   plus: "add",
   minus: "remove",
   circle: "radio-button-unchecked",
+  "circle.fill": "circle",
+  "exclamationmark.triangle.fill": "warning-amber",
   "keyboard.chevron.compact.down": "keyboard-arrow-down",
   "shoeprints.fill": "directions-walk",
+  "heart.fill": "favorite",
+  "moon.zzz.fill": "bedtime",
+  "waveform.path.ecg": "monitor-heart",
+  "lungs.fill": "air",
+  "flame.fill": "local-fire-department",
+  "figure.run": "directions-run",
   "square.and.arrow.up": "ios-share",
-} as IconMapping;
+  "doc.on.doc": "content-copy",
+  "square.grid.2x2": "grid-view",
+  xmark: "close",
+} as const satisfies Partial<IconMapping>;
 
 export function IconSymbol({
   name,
@@ -60,7 +73,7 @@ export function IconSymbol({
       color={color}
       size={size}
       name={MAPPING[name]}
-      style={style}
+      style={[{ textAlign: "center", includeFontPadding: false }, style]}
     />
   );
 }

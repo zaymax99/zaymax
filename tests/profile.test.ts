@@ -7,6 +7,7 @@ import {
   formatBirthDate,
   formatBirthDateInput,
   isBirthdayToday,
+  isValidBirthDate,
   parseBirthDateInput,
   parseDecimalInput,
 } from "../lib/profile";
@@ -15,6 +16,12 @@ describe("profile calculations", () => {
   it("accepts German decimal commas", () => {
     expect(parseDecimalInput("22,5")).toBe(22.5);
     expect(parseDecimalInput("81.3 kg")).toBe(81.3);
+  });
+
+  it("rejects malformed pasted profile numbers instead of joining their digits", () => {
+    expect(parseDecimalInput("8a1")).toBe(0);
+    expect(parseDecimalInput("1e2")).toBe(0);
+    expect(parseDecimalInput("81,3 kg")).toBe(81.3);
   });
 
   it("parses and validates German birthday input", () => {
@@ -44,6 +51,10 @@ describe("profile calculations", () => {
     expect(bmiLevel(23.1)).toBe("healthy");
     expect(bmiLevel(27)).toBe("elevated");
     expect(bmiLevel(32)).toBe("high");
+    expect(
+      calculateBmi({ weightKg: Number.NaN, heightCm: 180 }),
+    ).toBeUndefined();
+    expect(calculateBmi({ weightKg: 75, heightCm: 0 })).toBeUndefined();
   });
 
   it("calculates age and recognizes birthdays without timezone shifts", () => {
@@ -51,5 +62,12 @@ describe("profile calculations", () => {
     expect(calculateAge("1998-04-07", date)).toBe(28);
     expect(isBirthdayToday("1998-04-07", date)).toBe(true);
     expect(isBirthdayToday("1998-04-08", date)).toBe(false);
+  });
+
+  it("validates birthdays against the supplied local date deterministically", () => {
+    const today = new Date(2026, 8, 23, 0, 1);
+    expect(isValidBirthDate("2026-09-23", today)).toBe(true);
+    expect(isValidBirthDate("2026-09-24", today)).toBe(false);
+    expect(isValidBirthDate("2026-09-23", new Date(Number.NaN))).toBe(false);
   });
 });

@@ -27,11 +27,14 @@ export function KeyboardDismissButton() {
       style={{
         position: "absolute",
         left: 16,
+        right: 16,
         bottom,
         zIndex: 1000,
+        alignItems: "flex-start",
       }}
     >
       <GlassButton
+        style={{ maxWidth: "100%" }}
         accessibilityRole="button"
         accessibilityLabel={t("Tastatur ausblenden", "Hide keyboard")}
         onPress={() => {
@@ -50,6 +53,7 @@ export function KeyboardDismissButton() {
           alignItems: "center",
           gap: 7,
           paddingHorizontal: 14,
+          paddingVertical: 8,
         }}
       >
         <IconSymbol
@@ -62,6 +66,7 @@ export function KeyboardDismissButton() {
             color: colors.foreground,
             fontSize: 12,
             fontWeight: "800",
+            flexShrink: 1,
           }}
         >
           {t("Tastatur schließen", "Hide keyboard")}

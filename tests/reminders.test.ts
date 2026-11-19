@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getPinnedLockScreenReminder,
   loadReminders,
+  saveReminders,
   selectLockScreenReminder,
   stripLockScreenStateFromRemindersValue,
   type Reminder,
@@ -10,6 +11,7 @@ import {
 
 const storage = vi.hoisted(() => ({
   getItem: vi.fn(),
+  setItem: vi.fn(),
 }));
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
@@ -19,6 +21,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 describe("journal storage recovery", () => {
   beforeEach(() => {
     storage.getItem.mockReset();
+    storage.setItem.mockReset();
   });
 
   it("keeps valid notes and ignores malformed entries", async () => {
@@ -55,6 +58,43 @@ describe("journal storage recovery", () => {
     storage.getItem.mockResolvedValue("{invalid-json");
 
     await expect(loadReminders()).resolves.toEqual([]);
+  });
+
+  it.each([
+    "",
+    "{invalid-json",
+    '{"notes":[]}',
+    "null",
+    JSON.stringify([{ id: "a", text: "Keep me" }, null]),
+    JSON.stringify([
+      { id: "a", text: "Keep me" },
+      { id: "a", text: "Duplicate" },
+    ]),
+  ])(
+    "refuses a destructive read-modify-write of damaged journal data: %s",
+    async (raw) => {
+      storage.getItem.mockResolvedValue(raw);
+      const appendNote = async () => {
+        const existing = await loadReminders({ forUpdate: true });
+        await saveReminders([
+          { id: "new", text: "New note", createdAt: "", updatedAt: "" },
+          ...existing,
+        ]);
+      };
+      await expect(appendNote()).rejects.toThrow("Journal storage");
+      expect(storage.setItem).not.toHaveBeenCalled();
+    },
+  );
+
+  it("allows a new journal and valid legacy notes in update mode", async () => {
+    storage.getItem.mockResolvedValueOnce(null);
+    await expect(loadReminders({ forUpdate: true })).resolves.toEqual([]);
+    storage.getItem.mockResolvedValueOnce(
+      JSON.stringify([{ id: "a", text: "Legacy note" }]),
+    );
+    await expect(loadReminders({ forUpdate: true })).resolves.toEqual([
+      { id: "a", text: "Legacy note", createdAt: "", updatedAt: "" },
+    ]);
   });
 
   it("keeps an active local Lock Screen identifier on the device", async () => {

@@ -1,22 +1,25 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { Alert } from "@/lib/app-alert";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassMaterial } from "@/components/glass-material";
 import { ProfileForm } from "@/components/profile-form";
 import { KeyboardDismissButton } from "@/components/keyboard-dismiss-button";
 import { IconSymbol } from "@/components/ui/icon-symbol";
+import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useColors } from "@/hooks/use-colors";
+import { useGlassPreferences } from "@/lib/glass-preferences";
 import { hapticSuccess, hapticTap, hapticWarning } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
 import {
@@ -30,6 +33,10 @@ import {
   type BmiLevel,
   type UserProfile,
 } from "@/lib/profile";
+import {
+  getProfileGeneration,
+  isProfileGenerationCurrent,
+} from "@/lib/profile-tasks";
 
 const BMI_COLORS: Record<BmiLevel, string> = {
   low: "#5FA8FF",
@@ -40,21 +47,66 @@ const BMI_COLORS: Record<BmiLevel, string> = {
 
 export function ProfileBmiCard() {
   const colors = useColors("dark");
+  const { reduceMotion } = useGlassPreferences();
   const { locale, t } = useLanguage();
+  const { fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState<UserProfile>({
     onboardingCompleted: true,
   });
-  const [editVisible, setEditVisible] = useState(false);
+  const [editVisible, setEditVisibleState] = useState(false);
+  const editVisibleRef = useRef(false);
+  const setEditVisible = useCallback((visible: boolean) => {
+    editVisibleRef.current = visible;
+    setEditVisibleState(visible);
+  }, []);
   const profileSaveRef = useRef(false);
+  const refreshGeneration = useRef(0);
+  const draftGeneration = useRef(getProfileGeneration());
+  const renderedDataGeneration = useRef(getProfileGeneration());
 
   const refresh = useCallback(() => {
+    const generation = ++refreshGeneration.current;
+    const dataGeneration = getProfileGeneration();
+    if (renderedDataGeneration.current !== dataGeneration) {
+      renderedDataGeneration.current = dataGeneration;
+      setProfile({ onboardingCompleted: true });
+      setEditVisible(false);
+    }
     void loadProfile()
-      .then(setProfile)
+      .then((next) => {
+        if (
+          generation === refreshGeneration.current &&
+          isProfileGenerationCurrent(dataGeneration) &&
+          !editVisibleRef.current &&
+          !profileSaveRef.current
+        )
+          setProfile(next);
+      })
       .catch(() => {
         // Keep the previously loaded profile when local storage is unavailable.
       });
-  }, []);
+    return () => {
+      // A response from an old focus (including Strict Mode replay) is obsolete.
+      refreshGeneration.current += 1;
+    };
+  }, [setEditVisible]);
   useFocusEffect(refresh);
+
+  function openEditor() {
+    hapticTap();
+    // ProfileForm synchronizes its inputs when initialProfile changes. A late
+    // focus read must not replace that prop while the user is editing a draft.
+    refreshGeneration.current += 1;
+    draftGeneration.current = getProfileGeneration();
+    setEditVisible(true);
+  }
+
+  function closeEditor() {
+    if (profileSaveRef.current) return;
+    setEditVisible(false);
+    refresh();
+  }
 
   const bmi = useMemo(() => calculateBmi(profile), [profile]);
   const level = bmi === undefined ? undefined : bmiLevel(bmi);
@@ -67,12 +119,35 @@ export function ProfileBmiCard() {
   ) {
     if (profileSaveRef.current) return;
     profileSaveRef.current = true;
+    refreshGeneration.current += 1;
     try {
-      const next = await saveProfile({
-        ...profile,
-        ...values,
-        onboardingCompleted: true,
-      });
+      const saveGeneration = draftGeneration.current;
+      const next = await saveProfile(
+        {
+          ...profile,
+          ...values,
+          onboardingCompleted: true,
+        },
+        saveGeneration,
+      );
+      if (!next) {
+        const dataGeneration = getProfileGeneration();
+        const replacement = await loadProfile();
+        if (!isProfileGenerationCurrent(dataGeneration)) return;
+        setProfile(replacement);
+        setEditVisible(false);
+        return;
+      }
+      if (!isProfileGenerationCurrent(saveGeneration)) {
+        const replacementGeneration = getProfileGeneration();
+        const replacement = await loadProfile();
+        if (!isProfileGenerationCurrent(replacementGeneration)) return;
+        setProfile(replacement);
+        setEditVisible(false);
+        return;
+      }
+      // Also invalidate reads that began when focus returned during this save.
+      refreshGeneration.current += 1;
       setProfile(next);
       setEditVisible(false);
       hapticSuccess();
@@ -103,6 +178,7 @@ export function ProfileBmiCard() {
           position: "relative",
           overflow: "hidden",
           borderRadius: ZAYMAX_DESIGN.radius.card,
+          borderCurve: "continuous",
           borderWidth: 1,
           borderColor: colors.border,
           backgroundColor: "transparent",
@@ -116,9 +192,7 @@ export function ProfileBmiCard() {
             <Text
               style={{
                 color: colors.muted,
-                fontSize: 10,
-                fontWeight: "900",
-                letterSpacing: 2,
+                ...ZAYMAX_DESIGN.typography.eyebrow,
               }}
             >
               {t("KÖRPER & BMI", "BODY & BMI")}
@@ -127,48 +201,57 @@ export function ProfileBmiCard() {
               style={{
                 marginTop: 7,
                 color: colors.foreground,
-                fontSize: 21,
-                fontWeight: "900",
+                ...ZAYMAX_DESIGN.typography.sectionTitle,
               }}
             >
               {t("Deine Übersicht", "Your overview")}
             </Text>
           </View>
-          <Pressable
+          <MotionPressable
+            accessibilityRole="button"
             accessibilityLabel={t("Körperdaten bearbeiten", "Edit body data")}
-            onPress={() => {
-              hapticTap();
-              setEditVisible(true);
-            }}
+            onPress={openEditor}
             style={({ pressed }) => ({
-              width: 42,
-              height: 42,
+              width: 44,
+              height: 44,
               alignItems: "center",
               justifyContent: "center",
               borderRadius: ZAYMAX_DESIGN.radius.round,
+              borderCurve: "continuous",
               borderWidth: 1,
-              borderColor: `${colors.primary}60`,
+              borderColor: ZAYMAX_DESIGN.colors.borderStrong,
               opacity: pressed ? 0.6 : 1,
             })}
           >
             <IconSymbol name="pencil" size={18} color={colors.primary} />
-          </Pressable>
+          </MotionPressable>
         </View>
 
         {isComplete && bmi !== undefined && level ? (
           <>
-            <View style={{ marginTop: 17, flexDirection: "row", gap: 8 }}>
+            <View
+              testID="profile-metrics"
+              style={{
+                marginTop: 17,
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
+            >
               <ProfileMetric
+                fontScale={fontScale}
                 label={t("Gewicht", "Weight")}
                 value={`${formatProfileNumber(profile.weightKg!, locale)} kg`}
                 colors={colors}
               />
               <ProfileMetric
+                fontScale={fontScale}
                 label={t("Größe", "Height")}
                 value={`${formatProfileNumber(profile.heightCm!, locale)} cm`}
                 colors={colors}
               />
               <ProfileMetric
+                fontScale={fontScale}
                 label={t("Alter", "Age")}
                 value={`${calculateAge(profile.birthDate) ?? "—"}`}
                 colors={colors}
@@ -179,6 +262,7 @@ export function ProfileBmiCard() {
               style={{
                 marginTop: 16,
                 borderRadius: ZAYMAX_DESIGN.radius.nested,
+                borderCurve: "continuous",
                 backgroundColor: colors.background,
                 padding: 16,
               }}
@@ -186,6 +270,8 @@ export function ProfileBmiCard() {
               <View
                 style={{
                   flexDirection: "row",
+                  flexWrap: "wrap",
+                  gap: 12,
                   alignItems: "center",
                   justifyContent: "space-between",
                 }}
@@ -194,9 +280,7 @@ export function ProfileBmiCard() {
                   <Text
                     style={{
                       color: colors.muted,
-                      fontSize: 10,
-                      fontWeight: "800",
-                      letterSpacing: 1.2,
+                      ...ZAYMAX_DESIGN.typography.eyebrow,
                     }}
                   >
                     BMI
@@ -206,13 +290,21 @@ export function ProfileBmiCard() {
                       marginTop: 3,
                       color: colors.foreground,
                       fontSize: 32,
-                      fontWeight: "900",
+                      fontWeight: "700",
+                      fontVariant: ["tabular-nums"],
                     }}
                   >
-                    {bmi}
+                    {formatProfileNumber(bmi, locale)}
                   </Text>
                 </View>
-                <View style={{ alignItems: "flex-end" }}>
+                <View
+                  style={{
+                    alignItems: "flex-end",
+                    flexShrink: 1,
+                    minWidth: 0,
+                    maxWidth: "100%",
+                  }}
+                >
                   <View
                     style={{
                       width: 34,
@@ -220,6 +312,7 @@ export function ProfileBmiCard() {
                       alignItems: "center",
                       justifyContent: "center",
                       borderRadius: ZAYMAX_DESIGN.radius.round,
+                      borderCurve: "continuous",
                       borderWidth: 1,
                       borderColor: BMI_COLORS[level],
                       backgroundColor: `${BMI_COLORS[level]}18`,
@@ -229,7 +322,7 @@ export function ProfileBmiCard() {
                       style={{
                         color: BMI_COLORS[level],
                         fontSize: 17,
-                        fontWeight: "900",
+                        fontWeight: "700",
                       }}
                     >
                       {bmiIndicator(level)}
@@ -239,8 +332,10 @@ export function ProfileBmiCard() {
                     style={{
                       marginTop: 2,
                       color: BMI_COLORS[level],
-                      fontSize: 12,
-                      fontWeight: "900",
+                      fontSize: 13,
+                      lineHeight: 19,
+                      fontWeight: "600",
+                      textAlign: "right",
                     }}
                   >
                     {bmiLabel(level, t)}
@@ -254,8 +349,7 @@ export function ProfileBmiCard() {
               style={{
                 marginTop: 13,
                 color: colors.muted,
-                fontSize: 11,
-                lineHeight: 16,
+                ...ZAYMAX_DESIGN.typography.caption,
               }}
             >
               {t(
@@ -273,17 +367,18 @@ export function ProfileBmiCard() {
                 "Add weight, height and birthday. Zaymax will turn them into your personal overview.",
               )}
             </Text>
-            <Pressable
-              onPress={() => {
-                hapticTap();
-                setEditVisible(true);
-              }}
+            <MotionPressable
+              accessibilityRole="button"
+              onPress={openEditor}
               style={({ pressed }) => ({
                 minHeight: 46,
+                paddingHorizontal: 12,
+                paddingVertical: 12,
                 marginTop: 15,
                 alignItems: "center",
                 justifyContent: "center",
                 borderRadius: ZAYMAX_DESIGN.radius.round,
+                borderCurve: "continuous",
                 backgroundColor: ZAYMAX_DESIGN.colors.action,
                 opacity: pressed ? 0.7 : 1,
               })}
@@ -291,12 +386,12 @@ export function ProfileBmiCard() {
               <Text
                 style={{
                   color: colors.background,
-                  fontWeight: "900",
+                  ...ZAYMAX_DESIGN.typography.button,
                 }}
               >
                 {t("Daten eintragen", "Add data")}
               </Text>
-            </Pressable>
+            </MotionPressable>
           </View>
         )}
       </View>
@@ -304,111 +399,130 @@ export function ProfileBmiCard() {
       <Modal
         visible={editVisible}
         transparent
-        animationType="fade"
-        onRequestClose={() => setEditVisible(false)}
+        animationType={reduceMotion ? "none" : "fade"}
+        onRequestClose={closeEditor}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={{
-            flex: 1,
-            backgroundColor: ZAYMAX_DESIGN.colors.overlay,
-          }}
+        <View
+          style={{ flex: 1, backgroundColor: ZAYMAX_DESIGN.colors.overlay }}
         >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode={
-              Platform.OS === "ios" ? "interactive" : "on-drag"
-            }
-            automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{
-              flexGrow: 1,
-              justifyContent: "center",
-              padding: 20,
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            style={{
+              flex: 1,
+              backgroundColor: ZAYMAX_DESIGN.colors.overlay,
             }}
           >
-            <View
-              style={{
-                position: "relative",
-                overflow: "hidden",
-                borderRadius: ZAYMAX_DESIGN.radius.hero,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: "transparent",
-                padding: 21,
-                ...ZAYMAX_DESIGN.shadow,
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={
+                Platform.OS === "ios" ? "interactive" : "on-drag"
+              }
+              automaticallyAdjustKeyboardInsets={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{
+                flexGrow: 1,
+                justifyContent: "center",
+                paddingHorizontal: 20,
+                paddingTop: insets.top + 20,
+                paddingBottom: insets.bottom + 20,
               }}
             >
-              <GlassMaterial
-                raised
-                intensity={32}
-                radius={ZAYMAX_DESIGN.radius.hero}
-              />
-              <Text
+              <View
                 style={{
-                  color: colors.muted,
-                  fontSize: 10,
-                  fontWeight: "900",
-                  letterSpacing: 2,
+                  position: "relative",
+                  overflow: "hidden",
+                  borderRadius: ZAYMAX_DESIGN.radius.hero,
+                  borderCurve: "continuous",
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: "transparent",
+                  padding: 21,
+                  ...ZAYMAX_DESIGN.shadow,
                 }}
               >
-                {t("DEIN PROFIL", "YOUR PROFILE")}
-              </Text>
-              <Text
-                style={{
-                  marginTop: 7,
-                  color: colors.foreground,
-                  fontSize: 26,
-                  fontWeight: "900",
-                }}
-              >
-                {t("Körperdaten", "Body data")}
-              </Text>
-              <ProfileForm
-                initialProfile={profile}
-                submitLabel={t("Daten speichern", "Save data")}
-                onSubmit={(values) => void updateProfile(values)}
-                onCancel={() => setEditVisible(false)}
-              />
-            </View>
-          </ScrollView>
+                <GlassMaterial
+                  raised
+                  intensity={32}
+                  radius={ZAYMAX_DESIGN.radius.hero}
+                />
+                <Text
+                  style={{
+                    color: colors.muted,
+                    ...ZAYMAX_DESIGN.typography.eyebrow,
+                  }}
+                >
+                  {t("DEIN PROFIL", "YOUR PROFILE")}
+                </Text>
+                <Text
+                  style={{
+                    marginTop: 7,
+                    color: colors.foreground,
+                    ...ZAYMAX_DESIGN.typography.pageTitle,
+                  }}
+                >
+                  {t("Körperdaten", "Body data")}
+                </Text>
+                <ProfileForm
+                  initialProfile={profile}
+                  submitLabel={t("Daten speichern", "Save data")}
+                  onSubmit={updateProfile}
+                  onCancel={closeEditor}
+                />
+              </View>
+            </ScrollView>
+          </KeyboardAvoidingView>
           <KeyboardDismissButton />
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
     </>
   );
 }
 
 function ProfileMetric({
+  fontScale,
   label,
   value,
   colors,
 }: {
+  fontScale: number;
   label: string;
   value: string;
   colors: any;
 }) {
   return (
     <View
+      testID="profile-metric"
       style={{
-        flex: 1,
+        flexGrow: 1,
+        flexBasis: 96 * fontScale,
+        minWidth: 0,
+        maxWidth: "100%",
         minHeight: 62,
         justifyContent: "center",
         borderRadius: ZAYMAX_DESIGN.radius.input,
+        borderCurve: "continuous",
         backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
         paddingHorizontal: 10,
+        paddingVertical: 10,
       }}
     >
-      <Text style={{ color: colors.muted, fontSize: 9, fontWeight: "800" }}>
-        {label.toUpperCase()}
+      <Text
+        style={{
+          color: colors.muted,
+          fontSize: 12,
+          lineHeight: 17,
+          fontWeight: "500",
+        }}
+      >
+        {label}
       </Text>
       <Text
-        numberOfLines={1}
         style={{
           marginTop: 5,
           color: colors.foreground,
           fontSize: 14,
-          fontWeight: "900",
+          fontWeight: "600",
+          fontVariant: ["tabular-nums"],
         }}
       >
         {value}
@@ -429,6 +543,7 @@ function BmiScale({ bmi, colors }: { bmi: number; colors: any }) {
             flexDirection: "row",
             overflow: "hidden",
             borderRadius: ZAYMAX_DESIGN.radius.round,
+            borderCurve: "continuous",
           }}
         >
           <View style={{ flex: 4.5, backgroundColor: BMI_COLORS.low }} />
@@ -454,22 +569,50 @@ function BmiScale({ bmi, colors }: { bmi: number; colors: any }) {
         />
       </View>
       <View
+        testID="profile-bmi-scale-labels"
         style={{
           marginTop: 5,
           flexDirection: "row",
-          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 4,
         }}
       >
-        <Text style={{ color: colors.muted, fontSize: 9 }}>
+        <Text
+          style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: 9 }}
+        >
           {t("Niedrig", "Low")}
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 9 }}>
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: "center",
+            color: colors.muted,
+            fontSize: 9,
+          }}
+        >
           {t("Gut", "Good")}
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 9 }}>
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: "center",
+            color: colors.muted,
+            fontSize: 9,
+          }}
+        >
           {t("Mittel", "Medium")}
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 9 }}>
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: "right",
+            color: colors.muted,
+            fontSize: 9,
+          }}
+        >
           {t("Hoch", "High")}
         </Text>
       </View>

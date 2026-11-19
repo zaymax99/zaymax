@@ -3,6 +3,7 @@ import { usePathname, useRootNavigationState, useRouter } from "expo-router";
 import { AppState, StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
+  Easing,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -13,43 +14,97 @@ import Animated, {
 
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { GoldAccent } from "@/components/gold-accent";
+import { useGlassPreferences } from "@/lib/glass-preferences";
 import {
-  clearActiveSession,
+  COLD_START_BUDGET_MS,
+  getStartupMotion,
+  isReturningToApp,
+} from "@/lib/startup-motion";
+import {
+  getWorkoutDataGeneration,
   loadActiveSession,
   loadWorkouts,
+  runWorkoutDataTask,
 } from "@/lib/workouts";
 
 const wordmark = require("../assets/images/zaymax-wordmark.png");
 
 type StartupPhase = "checking" | "intro" | "done";
 
-export function StartupExperience() {
+export function StartupExperience({ startedAtMs }: { startedAtMs?: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const navigationState = useRootNavigationState();
+  const { reduceMotion } = useGlassPreferences();
+  const startedAt = useRef(startedAtMs ?? Date.now());
   const pathnameRef = useRef(pathname);
-  const initialCheckStarted = useRef(false);
+  const mountedRef = useRef(false);
+  const restoreGeneration = useRef(0);
+  const initialRestoreRef = useRef<Promise<boolean> | null>(null);
+  const initialResultApplied = useRef(false);
+  const introAllowed = useRef(AppState.currentState !== "background");
   const appStateRef = useRef(AppState.currentState);
+  const hasBeenActive = useRef(AppState.currentState === "active");
+  const hasBeenBackground = useRef(AppState.currentState === "background");
   const [phase, setPhase] = useState<StartupPhase>("checking");
   const logoOpacity = useSharedValue(0);
-  const logoScale = useSharedValue(0.96);
+  const logoScale = useSharedValue(0.985);
   const accentOpacity = useSharedValue(0);
   const overlayOpacity = useSharedValue(1);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (phase === "done") return;
+    // Slow storage or a cancelled native animation must never leave a black,
+    // touch-blocking layer over an otherwise usable app. Session restoration
+    // may finish later, with its existing navigation/data generation guards.
+    const remaining = Math.max(
+      0,
+      COLD_START_BUDGET_MS - Math.max(0, Date.now() - startedAt.current),
+    );
+    const deadline = setTimeout(() => {
+      introAllowed.current = false;
+      setPhase("done");
+    }, remaining);
+    return () => clearTimeout(deadline);
+  }, [phase]);
+
+  useEffect(() => {
+    if (pathnameRef.current !== pathname) restoreGeneration.current += 1;
     pathnameRef.current = pathname;
   }, [pathname]);
 
   const restoreActiveWorkout = useCallback(async () => {
-    const [activeSession, workouts] = await Promise.all([
-      loadActiveSession(),
-      loadWorkouts(),
-    ]);
-    if (!activeSession?.workoutId) return false;
+    const generation = ++restoreGeneration.current;
+    const dataGeneration = getWorkoutDataGeneration();
+    const isCurrent = () =>
+      mountedRef.current &&
+      generation === restoreGeneration.current &&
+      dataGeneration === getWorkoutDataGeneration() &&
+      appStateRef.current !== "background";
+    const [activeSession, workouts] = await runWorkoutDataTask(() =>
+      Promise.all([loadActiveSession(), loadWorkouts()]),
+    );
+    if (!isCurrent() || !activeSession?.workoutId) return false;
     if (!workouts.some((workout) => workout.id === activeSession.workoutId)) {
-      await clearActiveSession();
+      // Restore is read-only: an orphaned snapshot must never delete a newer
+      // session. The active-workout lifecycle handles genuinely orphaned data.
       return false;
     }
+
+    const currentSession = await runWorkoutDataTask(() => loadActiveSession());
+    if (
+      !isCurrent() ||
+      currentSession?.workoutId !== activeSession.workoutId ||
+      currentSession?.startedAt !== activeSession.startedAt
+    )
+      return false;
 
     if (!pathnameRef.current.startsWith("/workout/active/")) {
       router.replace({
@@ -61,17 +116,20 @@ export function StartupExperience() {
   }, [router]);
 
   useEffect(() => {
-    if (!navigationState?.key || initialCheckStarted.current) return;
-    initialCheckStarted.current = true;
+    if (!navigationState?.key || initialResultApplied.current) return;
     let cancelled = false;
-
-    void restoreActiveWorkout()
+    // Reuse the check across effect replays; never strand the splash in checking.
+    initialRestoreRef.current ??= restoreActiveWorkout();
+    void initialRestoreRef.current
       .then((restored) => {
-        if (cancelled) return;
-        setPhase(restored ? "done" : "intro");
+        if (cancelled || initialResultApplied.current) return;
+        initialResultApplied.current = true;
+        setPhase(restored || !introAllowed.current ? "done" : "intro");
       })
       .catch(() => {
-        if (!cancelled) setPhase("intro");
+        if (cancelled || initialResultApplied.current) return;
+        initialResultApplied.current = true;
+        setPhase(introAllowed.current ? "intro" : "done");
       });
 
     return () => {
@@ -81,10 +139,27 @@ export function StartupExperience() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
-      const returnedToForeground =
-        appStateRef.current !== "active" && nextState === "active";
+      const returnedToForeground = isReturningToApp(
+        appStateRef.current,
+        nextState,
+        hasBeenActive.current,
+        hasBeenBackground.current,
+      );
       appStateRef.current = nextState;
+      if (nextState !== "active") restoreGeneration.current += 1;
+      if (nextState === "background") hasBeenBackground.current = true;
+      if (
+        nextState !== "active" &&
+        (hasBeenActive.current || hasBeenBackground.current)
+      ) {
+        introAllowed.current = false;
+        setPhase("done");
+      }
+      if (nextState === "active") hasBeenActive.current = true;
       if (!returnedToForeground) return;
+
+      introAllowed.current = false;
+      setPhase("done");
 
       void restoreActiveWorkout().catch(() => {
         // Returning to the app must stay usable when local storage is busy.
@@ -95,19 +170,33 @@ export function StartupExperience() {
 
   useEffect(() => {
     if (phase !== "intro") return;
-
-    logoOpacity.value = withDelay(100, withTiming(1, { duration: 400 }));
-    logoScale.value = withDelay(100, withTiming(1, { duration: 400 }));
+    const motion = getStartupMotion(
+      Date.now() - startedAt.current,
+      reduceMotion,
+    );
+    if (!motion) {
+      setPhase("done");
+      return;
+    }
+    const easing = Easing.out(Easing.cubic);
+    logoOpacity.value = withDelay(
+      motion.logoDelay,
+      withTiming(1, { duration: motion.logoDuration, easing }),
+    );
+    logoScale.value = withDelay(
+      motion.logoDelay,
+      withTiming(1, { duration: motion.logoDuration, easing }),
+    );
     accentOpacity.value = withDelay(
-      500,
+      motion.accentDelay,
       withSequence(
-        withTiming(0.85, { duration: 130 }),
-        withTiming(0, { duration: 170 }),
+        withTiming(0.85, { duration: motion.accentInDuration, easing }),
+        withTiming(0, { duration: motion.accentOutDuration, easing }),
       ),
     );
     overlayOpacity.value = withDelay(
-      800,
-      withTiming(0, { duration: 200 }, (finished) => {
+      motion.fadeDelay,
+      withTiming(0, { duration: motion.fadeDuration, easing }, (finished) => {
         if (finished) runOnJS(setPhase)("done");
       }),
     );
@@ -118,7 +207,14 @@ export function StartupExperience() {
       cancelAnimation(accentOpacity);
       cancelAnimation(overlayOpacity);
     };
-  }, [accentOpacity, logoOpacity, logoScale, overlayOpacity, phase]);
+  }, [
+    accentOpacity,
+    logoOpacity,
+    logoScale,
+    overlayOpacity,
+    phase,
+    reduceMotion,
+  ]);
 
   const logoStyle = useAnimatedStyle(() => ({
     opacity: logoOpacity.value,
@@ -165,9 +261,9 @@ const styles = StyleSheet.create({
     backgroundColor: ZAYMAX_DESIGN.colors.background,
   },
   logoFrame: {
-    width: "72%",
-    maxWidth: 360,
-    aspectRatio: 570 / 88,
+    width: "60%",
+    maxWidth: 260,
+    aspectRatio: 588 / 111,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -178,6 +274,7 @@ const styles = StyleSheet.create({
   },
   accent: {
     position: "absolute",
-    bottom: -10,
+    // Keep 12 px of air below the wordmark with the 14 px symbol.
+    bottom: -26,
   },
 });

@@ -1,4 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  saveTrainingDaysAndPlan,
+  TRAINING_DAYS_STORAGE_KEY,
+} from "./training-streak-plan";
 
 export type Reminder = {
   id: string;
@@ -17,16 +21,24 @@ export type Weekday =
   | "saturday"
   | "sunday";
 export const REMINDERS_STORAGE_KEY = "zaymax.reminders.v1";
-const TRAINING_DAYS_KEY = "zaymax.training-days.v1";
+const TRAINING_DAYS_KEY = TRAINING_DAYS_STORAGE_KEY;
 export const reminderUid = () =>
   `reminder-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-export async function loadReminders(): Promise<Reminder[]> {
+export async function loadReminders({
+  forUpdate = false,
+}: { forUpdate?: boolean } = {}): Promise<Reminder[]> {
   const raw = await AsyncStorage.getItem(REMINDERS_STORAGE_KEY);
-  if (!raw) return [];
+  if (raw === null) return [];
+  const invalidStorage = (): Reminder[] => {
+    // A tolerant display read must never become an empty/partial replacement
+    // for unreadable stored notes when the caller intends to write them back.
+    if (forUpdate) throw new Error("Journal storage could not be read safely");
+    return [];
+  };
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return invalidStorage();
     const seen = new Set<string>();
     let pinnedSeen = false;
     return parsed.flatMap((item) => {
@@ -38,9 +50,9 @@ export async function loadReminders(): Promise<Reminder[]> {
         typeof item.text !== "string" ||
         !item.text.trim()
       ) {
-        return [];
+        return invalidStorage();
       }
-      if (seen.has(item.id)) return [];
+      if (seen.has(item.id)) return invalidStorage();
       seen.add(item.id);
       const record = item as Partial<Reminder>;
       const createdAt =
@@ -66,7 +78,7 @@ export async function loadReminders(): Promise<Reminder[]> {
       ];
     });
   } catch {
-    return [];
+    return invalidStorage();
   }
 }
 
@@ -139,6 +151,6 @@ export async function loadTrainingDays(): Promise<Weekday[]> {
   }
 }
 
-export async function saveTrainingDays(days: Weekday[]) {
-  await AsyncStorage.setItem(TRAINING_DAYS_KEY, JSON.stringify(days));
+export async function saveTrainingDays(days: Weekday[], now = new Date()) {
+  await saveTrainingDaysAndPlan(days, now);
 }

@@ -33,6 +33,7 @@ const temporaryRoot = mkdtempSync(
 for (const item of [
   "app.config.ts",
   "package.json",
+  "plugins",
   "assets",
   "targets",
   "native-packages",
@@ -78,6 +79,11 @@ const project = readFileSync(
   path.join(iosRoot, projectDirectory, "project.pbxproj"),
   "utf8",
 );
+assert.doesNotMatch(
+  project,
+  /HealthKit/i,
+  "Generated Xcode project must not enable HealthKit",
+);
 assert.match(project, /PBXFileSystemSynchronizedRootGroup/);
 assert.match(project, /path = ZaymaxNoteWidget;/);
 assert.match(
@@ -90,6 +96,29 @@ assert(
 );
 
 const appDirectory = projectDirectory.slice(0, -".xcodeproj".length);
+const appRoot = path.join(iosRoot, appDirectory);
+const appInfo = plist.parse(
+  readFileSync(path.join(appRoot, "Info.plist"), "utf8"),
+);
+assert.doesNotMatch(
+  JSON.stringify(appInfo),
+  /NSHealth|HealthKit/i,
+  "Generated app must not request Health access",
+);
+const entitlementFiles = readdirSync(appRoot).filter((name) =>
+  name.endsWith(".entitlements"),
+);
+assert(entitlementFiles.length > 0, "Generated app entitlements are missing");
+for (const name of entitlementFiles) {
+  const entitlements = plist.parse(
+    readFileSync(path.join(appRoot, name), "utf8"),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(entitlements),
+    /healthkit/i,
+    "Generated entitlements must not enable HealthKit",
+  );
+}
 const appManifest = plist.parse(
   readFileSync(
     path.join(iosRoot, appDirectory, "PrivacyInfo.xcprivacy"),
@@ -134,7 +163,7 @@ assert.match(
 );
 
 console.log(
-  "PASS: generated app manifest and synchronized widget resources are included; bridge resource bundle is explicitly configured.",
+  "PASS: generated app has no HealthKit permissions or capabilities; app manifest and synchronized widget resources are included; bridge resource bundle is explicitly configured.",
 );
 console.log(
   "Not checked: CocoaPods/Xcode compilation, code signing, or on-device widget behavior (requires macOS/iPhone).",

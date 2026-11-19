@@ -42,4 +42,15 @@ describe("Zaymax design tokens", () => {
     expect(ZAYMAX_DESIGN.motion.quick).toBeLessThanOrEqual(100);
     expect(ZAYMAX_DESIGN.motion.standard).toBeLessThanOrEqual(180);
   });
+
+  it("uses a clear, quieter text hierarchy instead of black-weight secondary labels", () => {
+    const { pageTitle, sectionTitle, eyebrow, body, button } =
+      ZAYMAX_DESIGN.typography;
+    expect(pageTitle.fontSize).toBeGreaterThan(sectionTitle.fontSize);
+    expect(sectionTitle.fontSize).toBeGreaterThan(body.fontSize);
+    expect(Number(pageTitle.fontWeight)).toBe(700);
+    expect(Number(eyebrow.fontWeight)).toBeLessThanOrEqual(600);
+    expect(Number(button.fontWeight)).toBeLessThanOrEqual(600);
+    expect(eyebrow.letterSpacing).toBeLessThanOrEqual(1.5);
+  });
 });

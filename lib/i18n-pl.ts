@@ -9,8 +9,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
   "Als abgeschlossen markieren": "Oznacz jako ukończony",
   Alter: "Wiek",
   "App-Sprache": "Język aplikacji",
-  "Apple Health nicht verfügbar": "Apple Health jest niedostępne",
-  "Apple Health verbinden": "Połącz z Apple Health",
   Auswählen: "Wybierz",
   AUSWÄHLEN: "WYBIERZ",
   BACKUP: "KOPIA ZAPASOWA",
@@ -26,8 +24,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
     "Ukończ trening, aby zobaczyć tutaj serie, powtórzenia i ciężary.",
   "Bei diesem Training wurde kein Satz abgehakt.":
     "Podczas tego treningu nie oznaczono żadnej serii jako ukończonej.",
-  "Bei Fragen, Problemen oder Datenschutzanliegen nutze bitte den Support-Kontakt auf der Zaymax-Produktseite im App Store.":
-    "W razie pytań, problemów lub spraw dotyczących prywatności skorzystaj z kontaktu do pomocy na stronie Zaymax w App Store.",
   "Bereit fürs Training?": "Gotowy na trening?",
   "Beste Wiederholungen": "Najwięcej powtórzeń",
   "Bestes Gewicht": "Największy ciężar",
@@ -75,8 +71,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
     "Nie udało się zapisać ani udostępnić pliku kopii zapasowej.",
   "Die Daten konnten nicht wiederhergestellt werden.":
     "Nie udało się przywrócić danych.",
-  "Die Schrittanzeige ist auf einem echten iPhone mit Apple Health verfügbar.":
-    "Licznik kroków jest dostępny na prawdziwym iPhonie z Apple Health.",
   "Diese Daten liegen ausschließlich im lokalen App-Speicher deines Geräts. Zaymax greift nicht auf Standort, Kontakte, Kamera oder Mikrofon zu.":
     "Te dane znajdują się wyłącznie w lokalnej pamięci aplikacji na Twoim urządzeniu. Zaymax nie uzyskuje dostępu do lokalizacji, kontaktów, aparatu ani mikrofonu.",
   "DIESE WOCHE": "TEN TYDZIEŃ",
@@ -94,8 +88,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
     "Poszczególne treningi i wpisy możesz usuwać bezpośrednio w aplikacji. Opcja Ustawienia → Usuń wszystkie dane lokalne usuwa wszystkie dane Zaymax. Odinstalowanie aplikacji również usuwa jej lokalną pamięć. Zaymax nie przechowuje kopii na serwerze.",
   ENTWICKLUNG: "ROZWÓJ",
   erhöhen: "zwiększ",
-  "Erlaube Zaymax, deine Schrittzahl zu lesen. Die App verändert keine Daten in Apple Health.":
-    "Zezwól Zaymax na odczyt liczby kroków. Aplikacja nie zmienia żadnych danych w Apple Health.",
   Erledigt: "Gotowe",
   "Erneut versuchen": "Spróbuj ponownie",
   "Erstelle dein erstes Workout und passe jede Übung an deinen Stil an.":
@@ -128,8 +120,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
   "Guten Tag": "Dzień dobry",
   "Halte Gedanken fürs Leben oder dein nächstes Training fest.":
     "Zapisuj myśli o życiu lub następnym treningu.",
-  "HealthKit fehlt in diesem installierten Build oder konnte nicht geöffnet werden. Installiere den nächsten Zaymax-iPhone-Build und versuche es erneut.":
-    "W tej wersji aplikacji brakuje HealthKit lub nie udało się go otworzyć. Zainstaluj następną wersję Zaymax na iPhone’a i spróbuj ponownie.",
   "Hebe den Schutz zuerst auf, bevor du es löschst.":
     "Najpierw wyłącz ochronę, aby usunąć trening.",
   "Hebe den Schutz zuerst auf, um die Vorlage manuell zu bearbeiten.":
@@ -159,7 +149,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
   LÖSCHUNG: "USUWANIE",
   "Mein Workout": "Mój trening",
   "Meine Einträge": "Moje wpisy",
-  "Mit Apple Health verbinden": "Połącz z Apple Health",
   "Mit drei Angaben kann Zaymax deinen BMI anzeigen und deinen Geburtstag mit dir feiern.":
     "Dzięki trzem informacjom Zaymax może wyświetlić Twoje BMI i świętować z Tobą urodziny.",
   Mittel: "Średni",
@@ -174,12 +163,8 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
   "Noch kein eigenes Workout": "Nie masz jeszcze własnego treningu",
   "Noch keine Daten": "Brak danych",
   "Noch keine Einträge": "Brak wpisów",
-  "Noch keine Schritte gefunden. Prüfe in Apple Health, ob Zaymax Schritte lesen darf.":
-    "Nie znaleziono jeszcze kroków. Sprawdź w Apple Health, czy Zaymax ma dostęp do ich odczytu.",
   "Noch keine Trainingstage ausgewählt.":
     "Nie wybrano jeszcze dni treningowych.",
-  "Nur Lesezugriff: Deine Schrittzahlen werden direkt aus Apple Health angezeigt und nicht an Zaymax-Server übertragen.":
-    "Tylko odczyt: liczba kroków jest wyświetlana bezpośrednio z Apple Health i nie jest przesyłana na serwery Zaymax.",
   "Nur wenn du in den Einstellungen selbst ein Backup erstellst, erzeugt Zaymax eine JSON-Datei und öffnet das Teilen-Menü deines Geräts. Du entscheidest, ob und wohin die Datei geteilt wird. Für den gewählten Speicher- oder Teilendienst gelten dessen Datenschutzregeln.":
     "Tylko gdy samodzielnie utworzysz kopię zapasową w ustawieniach, Zaymax wygeneruje plik JSON i otworzy menu udostępniania urządzenia. To Ty decydujesz, czy i gdzie plik zostanie udostępniony. Obowiązują zasady prywatności wybranej usługi.",
   "ohne Gewicht": "bez ciężaru",
@@ -207,11 +192,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
   "Schließe ein Training mit dieser Übung ab, um ihre Entwicklung zu sehen.":
     "Ukończ trening z tym ćwiczeniem, aby zobaczyć jego rozwój.",
   "Schön, dass du da bist.": "Miło, że jesteś.",
-  Schritte: "Kroki",
-  SCHRITTE: "KROKI",
-  "Schritte insgesamt": "Łączna liczba kroków",
-  "Schritte nur mit Erlaubnis": "Kroki tylko za zgodą",
-  "Schritte werden geladen": "Ładowanie kroków",
   "Speichere alle Zaymax-Daten als Datei oder stelle sie auf einem neuen Handy wieder her.":
     "Zapisz wszystkie dane Zaymax w pliku lub przywróć je na nowym telefonie.",
   Speichern: "Zapisz",
@@ -273,8 +253,6 @@ export const POLISH_TRANSLATIONS: Record<string, string> = {
   "Was möchtest du festhalten?": "Co chcesz zapisać?",
   "Wdh.": "Powt.",
   "Weiter trainieren": "Kontynuuj trening",
-  "Wenn du die Verbindung im Tab Schritte selbst aktivierst, liest Zaymax ausschließlich deine Schrittzahlen aus Apple Health, um Tages- und Wochenwerte anzuzeigen. Die Verarbeitung erfolgt nur auf deinem Gerät. Zaymax schreibt keine Daten in Apple Health, überträgt keine Schrittzahlen an den Entwickler oder externe Server und nimmt sie nicht in das JSON-Backup auf. Du kannst den Zugriff jederzeit in den iOS-Einstellungen für Health ändern oder widerrufen.":
-    "Gdy samodzielnie aktywujesz połączenie w zakładce Kroki, Zaymax odczytuje z Apple Health wyłącznie liczbę kroków, aby wyświetlać wartości dzienne i tygodniowe. Przetwarzanie odbywa się tylko na Twoim urządzeniu. Zaymax nie zapisuje danych w Apple Health, nie przesyła liczby kroków deweloperowi ani na zewnętrzne serwery i nie umieszcza jej w kopii zapasowej JSON. Dostęp możesz w każdej chwili zmienić lub cofnąć w ustawieniach Zdrowie w iOS.",
   "Werte pro Satz": "Wartości dla każdej serii",
   "Wie groß bist du?": "Jaki masz wzrost?",
   "Wie viel wiegst du?": "Ile ważysz?",

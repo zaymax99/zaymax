@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Keyboard, Pressable, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Keyboard, Text, TextInput, View } from "react-native";
 
 import { useColors } from "@/hooks/use-colors";
+import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { hapticAction, hapticTap, hapticWarning } from "@/lib/haptics";
 import { useLanguage, usesDecimalComma } from "@/lib/i18n";
@@ -22,7 +23,7 @@ export function ProfileForm({
   submitLabel: string;
   onSubmit: (
     profile: Pick<UserProfile, "weightKg" | "heightCm" | "birthDate">,
-  ) => void;
+  ) => void | Promise<void>;
   onCancel?: () => void;
 }) {
   const colors = useColors("dark");
@@ -31,6 +32,8 @@ export function ProfileForm({
   const [height, setHeight] = useState("");
   const [birthday, setBirthday] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     setWeight(
@@ -52,7 +55,8 @@ export function ProfileForm({
     setBirthday(formatBirthDateInput(initialProfile?.birthDate));
   }, [initialProfile, language]);
 
-  function submit() {
+  async function submit() {
+    if (submittingRef.current) return;
     const weightKg = parseDecimalInput(weight);
     const heightCm = parseDecimalInput(height);
     const birthDate = parseBirthDateInput(birthday);
@@ -86,7 +90,14 @@ export function ProfileForm({
     setError("");
     Keyboard.dismiss();
     hapticAction();
-    onSubmit({ weightKg, heightCm, birthDate });
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await onSubmit({ weightKg, heightCm, birthDate });
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -96,8 +107,9 @@ export function ProfileForm({
         suffix="kg"
         value={weight}
         onChangeText={setWeight}
-        placeholder="75,5"
+        placeholder={usesDecimalComma(language) ? "75,5" : "75.5"}
         colors={colors}
+        editable={!submitting}
       />
       <ProfileField
         label={t("Wie groß bist du?", "How tall are you?")}
@@ -106,6 +118,7 @@ export function ProfileForm({
         onChangeText={setHeight}
         placeholder="180"
         colors={colors}
+        editable={!submitting}
       />
       <ProfileField
         label={t("Wann hast du Geburtstag?", "When is your birthday?")}
@@ -114,55 +127,73 @@ export function ProfileForm({
         placeholder={t("TT.MM.JJJJ", "DD.MM.YYYY")}
         colors={colors}
         birthday
+        editable={!submitting}
       />
       {error ? (
-        <Text style={{ marginTop: 12, color: colors.error, fontSize: 13 }}>
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={{ marginTop: 12, color: colors.error, fontSize: 13 }}
+        >
           {error}
         </Text>
       ) : null}
-      <Pressable
-        onPress={submit}
+      <MotionPressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: submitting, busy: submitting }}
+        disabled={submitting}
+        onPress={() => void submit()}
         style={({ pressed }) => ({
           minHeight: 50,
+          paddingHorizontal: 12,
+          paddingVertical: 12,
           marginTop: 18,
           alignItems: "center",
           justifyContent: "center",
           borderRadius: ZAYMAX_DESIGN.radius.round,
+          borderCurve: "continuous",
           backgroundColor: ZAYMAX_DESIGN.colors.action,
-          opacity: pressed ? 0.72 : 1,
+          opacity: submitting ? 0.55 : pressed ? 0.72 : 1,
         })}
       >
         <Text
           style={{
             color: colors.background,
-            fontSize: 14,
-            fontWeight: "900",
-            letterSpacing: 0.8,
-            textTransform: "uppercase",
+            textAlign: "center",
+            ...ZAYMAX_DESIGN.typography.button,
           }}
         >
           {submitLabel}
         </Text>
-      </Pressable>
+      </MotionPressable>
       {onCancel ? (
-        <Pressable
+        <MotionPressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: submitting }}
+          disabled={submitting}
           onPress={() => {
+            if (submittingRef.current) return;
             hapticTap();
             onCancel();
           }}
           style={({ pressed }) => ({
             minHeight: 44,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
             marginTop: 5,
             alignItems: "center",
             justifyContent: "center",
             borderRadius: ZAYMAX_DESIGN.radius.round,
-            opacity: pressed ? 0.55 : 1,
+            borderCurve: "continuous",
+            opacity: submitting ? 0.55 : pressed ? 0.55 : 1,
           })}
         >
-          <Text style={{ color: colors.muted, fontWeight: "700" }}>
+          <Text
+            style={{ ...ZAYMAX_DESIGN.typography.button, color: colors.muted }}
+          >
             {t("Abbrechen", "Cancel")}
           </Text>
-        </Pressable>
+        </MotionPressable>
       ) : null}
     </View>
   );
@@ -183,6 +214,7 @@ function ProfileField({
   placeholder,
   colors,
   birthday = false,
+  editable = true,
 }: {
   label: string;
   suffix?: string;
@@ -191,6 +223,7 @@ function ProfileField({
   placeholder: string;
   colors: any;
   birthday?: boolean;
+  editable?: boolean;
 }) {
   return (
     <View style={{ marginTop: 14 }}>
@@ -198,18 +231,31 @@ function ProfileField({
         style={{
           marginBottom: 7,
           color: colors.muted,
-          fontSize: 11,
-          fontWeight: "800",
-          letterSpacing: 0.8,
-          textTransform: "uppercase",
+          fontSize: 13,
+          lineHeight: 18,
+          fontWeight: "600",
         }}
       >
         {label}
       </Text>
-      <View style={{ position: "relative" }}>
+      <View
+        style={{
+          minHeight: 50,
+          flexDirection: "row",
+          alignItems: "center",
+          borderRadius: ZAYMAX_DESIGN.radius.input,
+          borderCurve: "continuous",
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
+          paddingHorizontal: 15,
+          gap: 10,
+        }}
+      >
         <TextInput
           accessibilityLabel={label}
           value={value}
+          editable={editable}
           onChangeText={onChangeText}
           keyboardType={birthday ? "number-pad" : "decimal-pad"}
           placeholder={placeholder}
@@ -217,27 +263,25 @@ function ProfileField({
           maxLength={birthday ? 10 : 6}
           style={{
             minHeight: 50,
-            borderRadius: ZAYMAX_DESIGN.radius.input,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-            paddingHorizontal: 15,
-            paddingRight: suffix ? 52 : 15,
+            flex: 1,
+            minWidth: 0,
+            paddingHorizontal: 0,
+            paddingVertical: 12,
             color: colors.foreground,
             fontSize: 17,
-            fontWeight: "800",
+            lineHeight: 22,
+            fontWeight: "600",
+            fontVariant: ["tabular-nums"],
           }}
         />
         {suffix ? (
           <Text
             pointerEvents="none"
             style={{
-              position: "absolute",
-              right: 15,
-              top: 16,
+              flexShrink: 0,
               color: colors.muted,
               fontSize: 13,
-              fontWeight: "800",
+              fontWeight: "500",
             }}
           >
             {suffix}

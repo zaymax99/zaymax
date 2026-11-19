@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, useMemo, useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
 
 import { GoldAccent } from "@/components/gold-accent";
@@ -10,6 +10,17 @@ import {
 } from "@/lib/training-story";
 
 const wordmark = require("../assets/images/zaymax-wordmark.png");
+const STORY_DESIGN_WIDTH = 360;
+
+export function trainingStoryCaptureSize(platform: string, pixelRatio: number) {
+  // RNViewShot iOS uses point-sized UIGraphics contexts; web/Android resize to
+  // the supplied pixel dimensions. Both paths must output exactly 1080×1920.
+  const ratio =
+    platform === "ios" && Number.isFinite(pixelRatio) && pixelRatio > 0
+      ? pixelRatio
+      : 1;
+  return { width: 1080 / ratio, height: 1920 / ratio };
+}
 
 export const TrainingStory = forwardRef<
   View,
@@ -20,21 +31,43 @@ export const TrainingStory = forwardRef<
 >(function TrainingStory({ data, language }, ref) {
   const copy = trainingStoryCopy(data, language);
   const hasPersonalBest = data.personalBestCount > 0;
+  const [layoutWidth, setLayoutWidth] = useState(STORY_DESIGN_WIDTH);
+  const scale = layoutWidth / STORY_DESIGN_WIDTH;
+  const styles = useMemo(() => scaledStoryStyles(scale), [scale]);
 
   return (
-    <View ref={ref} collapsable={false} style={styles.story}>
+    <View
+      ref={ref}
+      collapsable={false}
+      testID="training-story-canvas"
+      style={styles.story}
+      onLayout={(event) => {
+        const width = event.nativeEvent.layout.width;
+        if (width > 0 && Math.abs(width - layoutWidth) > 0.5)
+          setLayoutWidth(width);
+      }}
+    >
       <View style={styles.orbitLarge} />
       <View style={styles.orbitSmall} />
 
       <View>
-        <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
-        <Text numberOfLines={3} adjustsFontSizeToFit style={styles.title}>
-          {data.workoutTitle.toUpperCase()}
+        <Text allowFontScaling={false} style={styles.eyebrow}>
+          {copy.eyebrow}
+        </Text>
+        <Text
+          allowFontScaling={false}
+          numberOfLines={3}
+          adjustsFontSizeToFit
+          minimumFontScale={0.65}
+          style={styles.title}
+        >
+          {data.workoutTitle}
         </Text>
       </View>
 
       <View style={styles.durationBlock}>
         <Text
+          allowFontScaling={false}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.55}
@@ -42,28 +75,45 @@ export const TrainingStory = forwardRef<
         >
           {copy.minutes}
         </Text>
-        <Text style={styles.minuteLabel}>{copy.minuteLabel}</Text>
+        <Text allowFontScaling={false} style={styles.minuteLabel}>
+          {copy.minuteLabel}
+        </Text>
       </View>
 
       <View style={styles.statsRow}>
-        <StoryMetric value={data.exerciseCount} label={copy.exerciseLabel} />
+        <StoryMetric
+          value={data.exerciseCount}
+          label={copy.exerciseLabel}
+          styles={styles}
+        />
         <View style={styles.divider} />
-        <StoryMetric value={data.completedSets} label={copy.setLabel} />
+        <StoryMetric
+          value={data.completedSets}
+          label={copy.setLabel}
+          styles={styles}
+        />
       </View>
 
       <View>
         <View style={styles.bestCard}>
           {hasPersonalBest ? (
-            <GoldAccent variant="dot" style={{ marginRight: 9 }} />
+            <GoldAccent
+              variant="dot"
+              style={{
+                width: 4 * scale,
+                height: 4 * scale,
+                marginRight: 9 * scale,
+              }}
+            />
           ) : (
             <View style={styles.bestDot} />
           )}
-          <Text style={styles.bestText}>
+          <Text allowFontScaling={false} style={styles.bestText}>
             {data.personalBestCount} {copy.bestLabel}
           </Text>
         </View>
         {data.skippedExerciseCount > 0 ? (
-          <Text style={styles.skippedText}>
+          <Text allowFontScaling={false} style={styles.skippedText}>
             {data.skippedExerciseCount} {copy.skippedLabel}
           </Text>
         ) : null}
@@ -73,16 +123,52 @@ export const TrainingStory = forwardRef<
   );
 });
 
-function StoryMetric({ value, label }: { value: number; label: string }) {
+function StoryMetric({
+  value,
+  label,
+  styles,
+}: {
+  value: number;
+  label: string;
+  styles: typeof baseStyles;
+}) {
   return (
     <View style={styles.metric}>
-      <Text style={styles.metricValue}>{value}</Text>
-      <Text style={styles.metricLabel}>{label.toUpperCase()}</Text>
+      <Text
+        allowFontScaling={false}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={styles.metricValue}
+      >
+        {value}
+      </Text>
+      <Text allowFontScaling={false} style={styles.metricLabel}>
+        {label}
+      </Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+// This is a fixed-format exported image, not app typography. Scale every spatial
+// dimension with its actual canvas width so a small preview and the 1080×1920
+// export contain the same complete composition, independent of Dynamic Type.
+function scaledStoryStyles(scale: number): typeof baseStyles {
+  return Object.fromEntries(
+    Object.entries(baseStyles).map(([name, style]) => [
+      name,
+      Object.fromEntries(
+        Object.entries(style).map(([key, value]) => [
+          key,
+          typeof value === "number" && key !== "flex" && key !== "aspectRatio"
+            ? value * scale
+            : value,
+        ]),
+      ),
+    ]),
+  ) as typeof baseStyles;
+}
+
+const baseStyles = StyleSheet.create({
   story: {
     width: "100%",
     aspectRatio: 9 / 16,
@@ -100,7 +186,7 @@ const styles = StyleSheet.create({
     width: 260,
     height: 260,
     borderRadius: 999,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: ZAYMAX_DESIGN.colors.borderStrong,
   },
   orbitSmall: {
@@ -110,23 +196,21 @@ const styles = StyleSheet.create({
     width: 156,
     height: 156,
     borderRadius: 999,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(245, 245, 246, 0.12)",
   },
   eyebrow: {
+    ...ZAYMAX_DESIGN.typography.eyebrow,
     color: ZAYMAX_DESIGN.colors.muted,
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 2.2,
   },
   title: {
     marginTop: 12,
     maxWidth: "88%",
     color: ZAYMAX_DESIGN.colors.action,
     fontSize: 36,
-    fontWeight: "900",
-    letterSpacing: -1.1,
-    lineHeight: 39,
+    fontWeight: "700",
+    letterSpacing: -0.6,
+    lineHeight: 41,
   },
   durationBlock: {
     alignSelf: "flex-start",
@@ -146,15 +230,16 @@ const styles = StyleSheet.create({
     marginLeft: 10,
     color: ZAYMAX_DESIGN.colors.muted,
     fontSize: 11,
-    fontWeight: "900",
-    letterSpacing: 2,
+    fontWeight: "500",
+    letterSpacing: 0.8,
   },
   statsRow: {
     minHeight: 86,
     flexDirection: "row",
     alignItems: "center",
     borderRadius: ZAYMAX_DESIGN.radius.nested,
-    borderWidth: 1,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: ZAYMAX_DESIGN.colors.border,
     backgroundColor: ZAYMAX_DESIGN.colors.surface,
   },
@@ -165,14 +250,14 @@ const styles = StyleSheet.create({
   metricValue: {
     color: ZAYMAX_DESIGN.colors.action,
     fontSize: 28,
-    fontWeight: "900",
+    fontWeight: "600",
   },
   metricLabel: {
     marginTop: 3,
     color: ZAYMAX_DESIGN.colors.muted,
-    fontSize: 8,
-    fontWeight: "900",
-    letterSpacing: 1.2,
+    fontSize: 10,
+    fontWeight: "500",
+    letterSpacing: 0.2,
   },
   divider: {
     width: 1,
@@ -185,10 +270,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: ZAYMAX_DESIGN.radius.round,
-    borderWidth: 1,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: ZAYMAX_DESIGN.colors.border,
     backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
     paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   bestDot: {
     width: 4,
@@ -198,15 +285,20 @@ const styles = StyleSheet.create({
     backgroundColor: ZAYMAX_DESIGN.colors.muted,
   },
   bestText: {
+    flex: 1,
+    minWidth: 0,
+    textAlign: "center",
     color: ZAYMAX_DESIGN.colors.action,
     fontSize: 13,
-    fontWeight: "900",
+    lineHeight: 17,
+    fontWeight: "600",
   },
   skippedText: {
     marginTop: 9,
     color: ZAYMAX_DESIGN.colors.muted,
-    fontSize: 9,
-    fontWeight: "700",
+    fontSize: 10,
+    lineHeight: 14,
+    fontWeight: "500",
     textAlign: "center",
   },
   wordmark: {

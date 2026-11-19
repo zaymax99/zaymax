@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   Modal,
   PixelRatio,
   Platform,
@@ -9,9 +8,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import Animated, {
   FadeInDown,
   Layout,
@@ -22,33 +22,54 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import * as Sharing from "expo-sharing";
-import { captureRef } from "react-native-view-shot";
+import { captureRef, releaseCapture } from "react-native-view-shot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassMaterial } from "@/components/glass-material";
+import { Alert } from "@/lib/app-alert";
 import { GlassButton } from "@/components/glass-button";
+import { MotionPressable } from "@/components/motion-pressable";
 import { GoldAccent } from "@/components/gold-accent";
 import { ScreenContainer } from "@/components/screen-container";
-import { TrainingStory } from "@/components/training-story";
+import {
+  TrainingStory,
+  trainingStoryCaptureSize,
+} from "@/components/training-story";
 import { WorkoutRestTimer } from "@/components/workout-rest-timer";
+import { WorkoutRestDock } from "@/components/workout-rest-dock";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
+import { TrainingStreak } from "@/components/training-streak";
+import { normalizeFeedbackSettings } from "@/lib/feedback-settings";
+import { playAppSound } from "@/lib/app-sounds";
+import { feedbackForCompletedSet } from "@/lib/workout-feedback";
+import { flushForegroundRestFeedback } from "@/lib/rest-timer-feedback";
+import { refreshSettingsInOrder } from "@/lib/settings-updates";
 import {
+  cancelRestTimerNotification,
+  syncRestTimerNotification,
+} from "@/lib/rest-timer-notifications";
+import {
+  ActiveSessionChangedError,
   clearActiveSession,
   completedValuesForTemplate,
   displayWeight,
-  finalizeWorkoutStorage,
+  finalizeCompletedWorkout,
   gainsForSet,
+  getWorkoutDataGeneration,
+  initializeActiveSession,
   loadActiveSession,
   loadSettings,
   loadWorkoutHistory,
   loadWorkouts,
   restoreExerciseSetValues,
+  runWorkoutDataTask,
   saveActiveSession,
   setValuesForExercise,
   toKg,
   uid,
   weightGainInKg,
+  WorkoutDataChangedError,
   type ActiveSession,
   type ActiveSetValue,
   type SetGains,
@@ -58,7 +79,7 @@ import {
   type WorkoutHistoryEntry,
 } from "@/lib/workouts";
 import { useColors } from "@/hooks/use-colors";
-import { useKeyboardState } from "@/hooks/use-keyboard-state";
+import { useWorkoutInputEditing } from "@/hooks/use-workout-input-editing";
 import {
   hapticAction,
   hapticSelection,
@@ -67,7 +88,8 @@ import {
   hapticWarning,
 } from "@/lib/haptics";
 import { useLanguage, usesDecimalComma } from "@/lib/i18n";
-import { createSerialTaskQueue } from "@/lib/serial-task-queue";
+import { useGlassPreferences } from "@/lib/glass-preferences";
+import { findLastPerformedSet } from "@/lib/workout-history";
 import {
   calculateRunningWorkoutSeconds,
   calculateWorkoutDurationSeconds,
@@ -149,21 +171,24 @@ function restSecondsRemaining(
 }
 
 export default function ActiveWorkoutScreen() {
+  const { width: screenWidth, fontScale } = useWindowDimensions();
+  const stackedNumberFields = screenWidth < 360 || fontScale > 1.15;
   const colors = useColors("dark");
+  const { reduceMotion } = useGlassPreferences();
   const insets = useSafeAreaInsets();
-  const { keyboardHeight, isVisible: keyboardVisible } = useKeyboardState();
+  const { editingNumbers, onInputFocusChange } = useWorkoutInputEditing();
   const [restDockHeight, setRestDockHeight] = useState(72);
-  // iOS overlays the keyboard; Android resizes the screen itself. Leave room
-  // for the shared keyboard-dismiss button underneath the timer while editing.
-  const keyboardOffset =
-    Platform.OS === "ios" && keyboardVisible ? keyboardHeight : 0;
-  const keyboardButtonBottom =
-    Platform.OS === "ios" ? 10 : Math.max(insets.bottom + 10, 14);
-  const restDockBottom = keyboardVisible
-    ? keyboardOffset + keyboardButtonBottom + 44 + 10
-    : Math.max(insets.bottom, 12);
-  const restDockClearance =
-    restDockHeight + restDockBottom - keyboardOffset + 16;
+  const restDockBottom = Math.max(insets.bottom, 12);
+  const [feedbackSettings, setFeedbackSettings] = useState(() =>
+    normalizeFeedbackSettings({}),
+  );
+  const feedbackSettingsRef = useRef(feedbackSettings);
+  const rewardedSets = useRef(new Set<string>());
+  const previousSetCounts = useRef<Record<string, number>>({});
+  // Keep scroll geometry stable. While typing this also clears the dismiss button.
+  const restDockClearance = feedbackSettings.restTimerEnabled
+    ? restDockHeight + restDockBottom + 16
+    : 24;
   const { language, t } = useLanguage();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -179,10 +204,14 @@ export default function ActiveWorkoutScreen() {
   const [aborting, setAborting] = useState(false);
   const [sharePreviewVisible, setSharePreviewVisible] = useState(false);
   const [sharingStory, setSharingStory] = useState(false);
+  const sharingStoryRef = useRef(false);
   const finishingRef = useRef(false);
   const abortingRef = useRef(false);
   const sessionRef = useRef<ActiveSession | null>(null);
-  const sessionWriteQueue = useRef(createSerialTaskQueue()).current;
+  const lastQueuedSession = useRef<ActiveSession | null>(null);
+  const viewActive = useRef(true);
+  const viewGeneration = useRef(0);
+  const dataGeneration = useRef(getWorkoutDataGeneration());
   const finishRequestedAtRef = useRef<number | null>(null);
   const storyRef = useRef<View>(null);
   const [completionSummary, setCompletionSummary] =
@@ -200,9 +229,22 @@ export default function ActiveWorkoutScreen() {
     width: `${progressFill.value}%` as `${number}%`,
   }));
 
+  useFocusEffect(
+    useCallback(() => {
+      viewActive.current = true;
+      return () => {
+        viewActive.current = false;
+        viewGeneration.current += 1;
+      };
+      // A reused route id must invalidate pending UI results, even while focused.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id]),
+  );
+
   const updateSession = useCallback(
     (updater: (current: ActiveSession) => ActiveSession) => {
       if (finishingRef.current || abortingRef.current) return;
+      if (dataGeneration.current !== getWorkoutDataGeneration()) return;
       const current = sessionRef.current;
       if (!current) return;
       const next = updater(current);
@@ -214,14 +256,20 @@ export default function ActiveWorkoutScreen() {
 
   useEffect(() => {
     let mounted = true;
+    const expectedGeneration = getWorkoutDataGeneration();
+    dataGeneration.current = expectedGeneration;
     void (async () => {
       try {
-        const [allWorkouts, existing, settings, history] = await Promise.all([
-          loadWorkouts(),
-          loadActiveSession(),
-          loadSettings(),
-          loadWorkoutHistory(),
-        ]);
+        const [allWorkouts, existing, settings, history] =
+          await runWorkoutDataTask(() =>
+            Promise.all([
+              loadWorkouts(),
+              loadActiveSession(),
+              loadSettings(),
+              loadWorkoutHistory(),
+            ]),
+          );
+        if (!mounted) return;
         if (existing?.workoutId && existing.workoutId !== id) {
           const existingWorkout = allWorkouts.find(
             (item) => item.id === existing.workoutId,
@@ -235,7 +283,6 @@ export default function ActiveWorkoutScreen() {
             }
             return;
           }
-          await clearActiveSession();
         }
         const found = allWorkouts.find((item) => item.id === id);
         if (!found) {
@@ -244,7 +291,6 @@ export default function ActiveWorkoutScreen() {
         }
         const canResume = existing?.workoutId === id;
         const openedAt = new Date().toISOString();
-        const previousWorkout = history.find((entry) => entry.workoutId === id);
         const initial: ActiveSession = {
           workoutId: id!,
           startedAt: canResume
@@ -273,15 +319,12 @@ export default function ActiveWorkoutScreen() {
           const resumedBaseline = canResume
             ? existing.baselineSetValues?.[exercise.id]
             : undefined;
-          const previousExercise = previousWorkout?.exercises.find(
-            (item) =>
-              item.exerciseId === exercise.id ||
-              item.name.trim().toLocaleLowerCase("de-DE") ===
-                exercise.name.trim().toLocaleLowerCase("de-DE"),
-          );
           const baseline = values.map((value, setIndex) => {
-            const historicalSet = previousExercise?.sets.find(
-              (set) => set.setNumber === setIndex + 1,
+            const historicalSet = findLastPerformedSet(
+              history,
+              found.id,
+              exercise,
+              setIndex + 1,
             );
             const historicalValue = historicalSet
               ? {
@@ -306,7 +349,10 @@ export default function ActiveWorkoutScreen() {
         });
 
         const resumedRest = restSecondsRemaining(initial.restEndsAt);
-        if (resumedRest > 0) {
+        if (!normalizeFeedbackSettings(settings).restTimerEnabled) {
+          initial.restRemaining = 0;
+          initial.restEndsAt = undefined;
+        } else if (resumedRest > 0) {
           initial.restRemaining = resumedRest;
         } else {
           const pausedRest = initial.restEndsAt
@@ -315,10 +361,43 @@ export default function ActiveWorkoutScreen() {
           initial.restEndsAt = undefined;
           initial.restRemaining = pausedRest;
         }
-        await saveActiveSession(initial);
+        if (!mounted) return;
+        await initializeActiveSession(initial, existing, expectedGeneration);
         if (!mounted) return;
         setWorkout(found);
         setWeightUnit(settings.weightUnit);
+        feedbackSettingsRef.current = normalizeFeedbackSettings(settings);
+        setFeedbackSettings(feedbackSettingsRef.current);
+        rewardedSets.current = new Set(
+          Object.entries(initial.completedSets).flatMap(
+            ([exerciseId, checks]) =>
+              checks.flatMap((checked, index) =>
+                checked ? [`${exerciseId}:${index}`] : [],
+              ),
+          ),
+        );
+        previousSetCounts.current = {};
+        for (const exercise of found.exercises) {
+          const previous = history
+            .filter((entry) => entry.workoutId === found.id)
+            .flatMap((entry) => {
+              const match =
+                entry.exercises.find(
+                  (item) => item.exerciseId === exercise.id,
+                ) ??
+                entry.exercises.find(
+                  (item) =>
+                    item.name.trim().toLocaleLowerCase("de-DE") ===
+                    exercise.name.trim().toLocaleLowerCase("de-DE"),
+                );
+              return match && !match.skipped ? [match] : [];
+            })
+            .find((item) => item.sets.some((set) => set.reps > 0));
+          if (previous)
+            previousSetCounts.current[exercise.id] = previous.sets.filter(
+              (set) => set.reps > 0,
+            ).length;
+        }
         sessionRef.current = initial;
         setWorkoutElapsedSeconds(
           calculateRunningWorkoutSeconds(
@@ -338,6 +417,80 @@ export default function ActiveWorkoutScreen() {
     };
   }, [id, router]);
 
+  const sessionLoaded = Boolean(session);
+  useFocusEffect(
+    useCallback(() => {
+      let current = true;
+      if (sessionLoaded) {
+        const expectedGeneration = dataGeneration.current;
+        void refreshSettingsInOrder(
+          (settings) => {
+            const next = normalizeFeedbackSettings(settings);
+            feedbackSettingsRef.current = next;
+            setFeedbackSettings(next);
+            setWeightUnit(settings.weightUnit);
+            if (!next.restTimerEnabled) {
+              setTimerRunning(false);
+              setRestDisplayRemaining(0);
+              updateSession((value) => ({
+                ...value,
+                restRemaining: 0,
+                restEndsAt: undefined,
+              }));
+              void cancelRestTimerNotification();
+            }
+          },
+          () => current && expectedGeneration === getWorkoutDataGeneration(),
+        ).catch(() => undefined);
+      }
+      return () => {
+        current = false;
+      };
+    }, [sessionLoaded, updateSession]),
+  );
+
+  useEffect(() => {
+    if (dataGeneration.current !== getWorkoutDataGeneration()) return;
+    // A pause keeps running while this route loads or fails to load. Only a
+    // loaded session owns the shared reminder; completion/abort cancel directly.
+    if (!session?.workoutId || !sessionRef.current) return;
+    // Direct timer controls already synchronize their latest deadline. An older
+    // render must not re-schedule/cancel that deadline while React catches up.
+    if (
+      sessionRef.current?.restEndsAt !== session?.restEndsAt ||
+      sessionRef.current?.workoutId !== session?.workoutId ||
+      sessionRef.current?.startedAt !== session?.startedAt
+    )
+      return;
+    if (
+      timerRunning &&
+      session?.restEndsAt &&
+      feedbackSettings.restTimerEnabled
+    ) {
+      void syncRestTimerNotification({
+        endsAt: session.restEndsAt,
+        sessionId: `${session.workoutId}:${session.startedAt}`,
+        settings: {
+          ...feedbackSettings,
+          restSeconds: session.restSeconds,
+          weightUnit,
+        },
+        language,
+      });
+    } else {
+      void cancelRestTimerNotification();
+    }
+  }, [
+    timerRunning,
+    session?.restEndsAt,
+    session?.workoutId,
+    session?.startedAt,
+    session?.restSeconds,
+    feedbackSettings,
+    weightUnit,
+    language,
+  ]);
+
   useEffect(() => {
     const updateClock = () => {
       const current = sessionRef.current;
@@ -354,52 +507,99 @@ export default function ActiveWorkoutScreen() {
   }, []);
 
   useEffect(() => {
-    if (!timerRunning || !session?.restEndsAt) return;
+    if (
+      !feedbackSettings.restTimerEnabled ||
+      !timerRunning ||
+      !session?.restEndsAt
+    )
+      return;
+    const expectedEnd = session.restEndsAt;
     const tick = () => {
+      if (!sessionRef.current || finishingRef.current || abortingRef.current)
+        return;
+      if (
+        dataGeneration.current !== getWorkoutDataGeneration() ||
+        sessionRef.current.restEndsAt !== expectedEnd
+      )
+        return;
       const remaining = restSecondsRemaining(session.restEndsAt);
       setRestDisplayRemaining(remaining);
       if (remaining > 0) return;
 
+      // Either the global deadline or this visual tick can finish first.
+      // The shared controller consumes the cue once before clearing the timer.
+      flushForegroundRestFeedback(expectedEnd);
       setTimerRunning(false);
       updateSession((current) => ({
         ...current,
         restRemaining: 0,
         restEndsAt: undefined,
       }));
-      hapticWarning();
     };
     tick();
     const interval = setInterval(() => {
       tick();
     }, 1000);
     return () => clearInterval(interval);
-  }, [session?.restEndsAt, timerRunning, updateSession]);
+  }, [
+    session?.restEndsAt,
+    timerRunning,
+    feedbackSettings.restTimerEnabled,
+    updateSession,
+  ]);
 
   useEffect(() => {
     if (!session || finishingRef.current || abortingRef.current) return;
-    void sessionWriteQueue
-      .enqueue(() => saveActiveSession(session))
-      .catch(() => {
-        if (saveWarningShown.current) return;
-        saveWarningShown.current = true;
-        Alert.alert(
-          t(
-            "Training konnte nicht zwischengespeichert werden",
-            "Workout could not be saved temporarily",
-            "Nie udało się tymczasowo zapisać treningu",
-          ),
-          t(
-            "Lasse das Training geöffnet und versuche es gleich erneut.",
-            "Keep the workout open and try again shortly.",
-            "Pozostaw trening otwarty i spróbuj ponownie za chwilę.",
-          ),
-        );
-      });
-  }, [session, sessionWriteQueue, t]);
+    if (sessionRef.current !== session) return;
+    const expectedGeneration = dataGeneration.current;
+    const expectedView = viewGeneration.current;
+    lastQueuedSession.current = session;
+    void saveActiveSession(session, expectedGeneration).catch((error) => {
+      if (error instanceof WorkoutDataChangedError) return;
+      if (error instanceof ActiveSessionChangedError) {
+        sessionRef.current = null;
+        setLoadIssue("failed");
+        setTimerRunning(false);
+        return;
+      }
+      if (!viewActive.current || viewGeneration.current !== expectedView)
+        return;
+      if (saveWarningShown.current) return;
+      saveWarningShown.current = true;
+      Alert.alert(
+        t(
+          "Training konnte nicht zwischengespeichert werden",
+          "Workout could not be saved temporarily",
+          "Nie udało się tymczasowo zapisać treningu",
+        ),
+        t(
+          "Lasse das Training geöffnet und versuche es gleich erneut.",
+          "Keep the workout open and try again shortly.",
+          "Pozostaw trening otwarty i spróbuj ponownie za chwilę.",
+        ),
+      );
+    });
+  }, [session, t]);
 
   useEffect(
     () => () => {
       if (improvementTimer.current) clearTimeout(improvementTimer.current);
+      // Navigation can unmount the screen between an input callback and its
+      // persistence effect. Flush only that unqueued snapshot; never re-save
+      // an unchanged hidden screen over a newer mounted screen's work.
+      const current = sessionRef.current;
+      if (
+        !current ||
+        current === lastQueuedSession.current ||
+        finishingRef.current ||
+        abortingRef.current ||
+        dataGeneration.current !== getWorkoutDataGeneration()
+      )
+        return;
+      lastQueuedSession.current = current;
+      void saveActiveSession(current, dataGeneration.current).catch(
+        () => undefined,
+      );
     },
     [],
   );
@@ -503,8 +703,11 @@ export default function ActiveWorkoutScreen() {
     setIndex: number,
     displayValue: number,
   ) {
-    const safeValue = Math.max(0, Math.min(5000, displayValue));
-    const nextWeightKg = safeValue > 0 ? toKg(safeValue, weightUnit) : null;
+    // The persisted limit is 5000 kg, not 5000 of the selected display unit.
+    const safeValue = Number.isFinite(displayValue)
+      ? Math.max(0, Math.min(5000, toKg(displayValue, weightUnit)))
+      : 0;
+    const nextWeightKg = safeValue > 0 ? safeValue : null;
     const currentSession = sessionRef.current;
     const currentValue = currentSession?.setValues[exerciseId]?.[setIndex] ?? {
       reps: 0,
@@ -610,7 +813,14 @@ export default function ActiveWorkoutScreen() {
 
   function toggleSet(exerciseId: string, setIndex: number) {
     const currentSession = sessionRef.current;
-    if (!currentSession) return;
+    if (
+      !currentSession ||
+      finishingRef.current ||
+      abortingRef.current ||
+      dataGeneration.current !== getWorkoutDataGeneration() ||
+      currentSession.skippedExercises[exerciseId]
+    )
+      return;
     hapticTap();
     const willBeChecked = !(
       currentSession.completedSets[exerciseId]?.[setIndex] ?? false
@@ -623,19 +833,100 @@ export default function ActiveWorkoutScreen() {
         completedSets: { ...current.completedSets, [exerciseId]: checks },
       };
     });
-    if (willBeChecked) runRest(currentSession.restSeconds);
+    if (willBeChecked) {
+      const key = `${exerciseId}:${setIndex}`;
+      if (!rewardedSets.current.has(key)) {
+        const event = feedbackForCompletedSet(
+          currentSession,
+          exerciseId,
+          setIndex,
+          weightUnit,
+          previousSetCounts.current[exerciseId],
+        );
+        if (event) {
+          rewardedSets.current.add(key);
+          void playAppSound(event, feedbackSettingsRef.current);
+        }
+      }
+      if (feedbackSettingsRef.current.restTimerEnabled)
+        runRest(currentSession.restSeconds);
+    }
   }
 
   function runRest(seconds: number) {
+    if (
+      !feedbackSettingsRef.current.restTimerEnabled ||
+      dataGeneration.current !== getWorkoutDataGeneration() ||
+      !sessionRef.current ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
     const duration = Math.max(1, Math.min(600, Math.round(seconds)));
     const restEndsAt = new Date(Date.now() + duration * 1000).toISOString();
-    setRestDisplayRemaining(duration);
-    setTimerRunning(true);
-    updateSession((current) => ({
-      ...current,
+    const next = {
+      ...sessionRef.current,
       restRemaining: duration,
       restEndsAt,
-    }));
+    };
+    setRestDisplayRemaining(duration);
+    setTimerRunning(true);
+    updateSession(() => next);
+    syncCurrentRestReminder(next);
+  }
+
+  function syncCurrentRestReminder(current: ActiveSession) {
+    if (current.restEndsAt) {
+      void syncRestTimerNotification({
+        endsAt: current.restEndsAt,
+        sessionId: `${current.workoutId}:${current.startedAt}`,
+        settings: {
+          ...feedbackSettingsRef.current,
+          restSeconds: current.restSeconds,
+          weightUnit,
+        },
+        language,
+      });
+    } else {
+      void cancelRestTimerNotification();
+    }
+  }
+
+  function extendRest() {
+    const current = sessionRef.current;
+    if (
+      !current ||
+      !feedbackSettingsRef.current.restTimerEnabled ||
+      dataGeneration.current !== getWorkoutDataGeneration() ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
+    const now = Date.now();
+    const previousEnd = Date.parse(current.restEndsAt ?? "");
+    const running = Number.isFinite(previousEnd) && previousEnd > now;
+    const remaining = running
+      ? (previousEnd - now) / 1000
+      : current.restEndsAt
+        ? 0
+        : Math.max(0, Math.min(600, current.restRemaining));
+    if (remaining >= 600) return;
+    // Keep sub-second precision for a running pause. A paused/finished pause
+    // only prepares more time; +30 never changes the user's default or starts it.
+    const restEndsAt = running
+      ? new Date(Math.min(previousEnd + 30_000, now + 600_000)).toISOString()
+      : undefined;
+    const restRemaining = restEndsAt
+      ? restSecondsRemaining(restEndsAt, now)
+      : Math.min(600, remaining + 30);
+    const next = { ...current, restRemaining, restEndsAt };
+    updateSession(() => next);
+    setRestDisplayRemaining(restRemaining);
+    setTimerRunning(running);
+    // Invalidate the old foreground/OS deadline synchronously, before a React
+    // effect or a queued old timer tick can announce the superseded pause.
+    syncCurrentRestReminder(next);
+    hapticTap();
   }
 
   function startRest() {
@@ -647,7 +938,14 @@ export default function ActiveWorkoutScreen() {
 
   function pauseRest() {
     const currentSession = sessionRef.current;
-    if (!currentSession) return;
+    if (
+      !currentSession ||
+      !feedbackSettingsRef.current.restTimerEnabled ||
+      dataGeneration.current !== getWorkoutDataGeneration() ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
     hapticTap();
     const remaining = restSecondsRemaining(currentSession.restEndsAt);
     setTimerRunning(false);
@@ -657,16 +955,27 @@ export default function ActiveWorkoutScreen() {
       restRemaining: remaining,
       restEndsAt: undefined,
     }));
+    void cancelRestTimerNotification();
   }
 
   function resumeRest() {
     const currentSession = sessionRef.current;
     if (!currentSession) return;
     hapticTap();
-    runRest(restDisplayRemaining || currentSession.restSeconds);
+    // Read the synchronous session snapshot so a rapid +30 tap followed by Play
+    // cannot start a stale duration from the previous React render.
+    runRest(currentSession.restRemaining || currentSession.restSeconds);
   }
 
   function resetRest() {
+    if (
+      !sessionRef.current ||
+      !feedbackSettingsRef.current.restTimerEnabled ||
+      dataGeneration.current !== getWorkoutDataGeneration() ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
     hapticSelection();
     setTimerRunning(false);
     setRestDisplayRemaining(0);
@@ -675,9 +984,12 @@ export default function ActiveWorkoutScreen() {
       restRemaining: 0,
       restEndsAt: undefined,
     }));
+    void cancelRestTimerNotification();
   }
 
   function openEffortPrompt() {
+    if (!sessionRef.current || finishingRef.current || abortingRef.current)
+      return;
     const requestedAt = Date.now();
     finishRequestedAtRef.current = requestedAt;
     const current = sessionRef.current;
@@ -690,7 +1002,7 @@ export default function ActiveWorkoutScreen() {
   }
 
   function closeEffortPrompt() {
-    if (finishing) return;
+    if (finishingRef.current) return;
     setEffortPromptVisible(false);
     finishRequestedAtRef.current = null;
   }
@@ -720,25 +1032,56 @@ export default function ActiveWorkoutScreen() {
   }
 
   async function abortWorkout() {
-    if (abortingRef.current || finishingRef.current) return;
+    if (
+      !sessionRef.current ||
+      abortingRef.current ||
+      finishingRef.current ||
+      !viewActive.current
+    )
+      return;
+    const activeSession = sessionRef.current;
+    const expectedGeneration = dataGeneration.current;
+    const expectedView = viewGeneration.current;
+    const canPresentResult = () =>
+      viewActive.current && viewGeneration.current === expectedView;
     abortingRef.current = true;
     setAborting(true);
     finishRequestedAtRef.current = Date.now();
     setTimerRunning(false);
     try {
-      await sessionWriteQueue.invalidateAndDrain();
-      await clearActiveSession();
+      await clearActiveSession(activeSession, expectedGeneration);
+      void cancelRestTimerNotification();
       sessionRef.current = null;
       setSession(null);
+      if (!canPresentResult()) {
+        // If this covered route is revisited, offer its existing safe exit
+        // instead of leaving a spinner for a session that has been discarded.
+        setLoadIssue("failed");
+        return;
+      }
       hapticSuccess();
       router.replace("/");
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof WorkoutDataChangedError ||
+        error instanceof ActiveSessionChangedError
+      ) {
+        sessionRef.current = null;
+        setLoadIssue("failed");
+        return;
+      }
+      // A tap can arrive before the last input's persistence effect. If removal
+      // fails, preserve that current snapshot rather than only an older save.
+      await saveActiveSession(activeSession, expectedGeneration).catch(
+        () => undefined,
+      );
       finishRequestedAtRef.current = null;
       const activeRestEnd = sessionRef.current?.restEndsAt;
       if (activeRestEnd && restSecondsRemaining(activeRestEnd) > 0) {
         setRestDisplayRemaining(restSecondsRemaining(activeRestEnd));
         setTimerRunning(true);
       }
+      if (!canPresentResult()) return;
       hapticWarning();
       Alert.alert(
         t(
@@ -747,9 +1090,9 @@ export default function ActiveWorkoutScreen() {
           "Nie przerwano treningu",
         ),
         t(
-          "Die laufende Einheit bleibt erhalten. Bitte versuche es erneut.",
-          "The active session is still saved. Please try again.",
-          "Bieżąca sesja nadal jest zapisana. Spróbuj ponownie.",
+          "Die laufende Einheit bleibt geöffnet. Bitte versuche es erneut.",
+          "The active session remains open. Please try again.",
+          "Bieżąca sesja pozostaje otwarta. Spróbuj ponownie.",
         ),
       );
     } finally {
@@ -759,10 +1102,23 @@ export default function ActiveWorkoutScreen() {
   }
 
   function finish() {
-    if (!workout || !session) return;
+    const current = sessionRef.current;
+    if (!workout || !current || finishingRef.current || abortingRef.current)
+      return;
     hapticAction();
-    if (completedCount < totalSets) {
-      const missing = totalSets - completedCount;
+    // Native set/skip taps can precede React's next render. The confirmation
+    // must describe the same current snapshot that completion will save.
+    const missing = Object.entries(current.setValues).reduce(
+      (sum, [exerciseId, values]) =>
+        current.skippedExercises[exerciseId]
+          ? sum
+          : sum +
+            values.filter(
+              (_, index) => !current.completedSets[exerciseId]?.[index],
+            ).length,
+      0,
+    );
+    if (missing > 0) {
       Alert.alert(
         t("Workout noch nicht fertig", "Workout is not finished yet"),
         t(
@@ -784,14 +1140,40 @@ export default function ActiveWorkoutScreen() {
   }
 
   async function completeWorkout(effort: WorkoutEffort) {
-    if (!workout || !session || finishingRef.current || abortingRef.current)
+    const activeSession = sessionRef.current;
+    const expectedGeneration = dataGeneration.current;
+    if (
+      !workout ||
+      !activeSession ||
+      finishingRef.current ||
+      abortingRef.current
+    )
       return;
-    const activeSession = sessionRef.current ?? session;
+    const hasInvalidCompletedSet = workout.exercises.some(
+      (exercise) =>
+        !activeSession.skippedExercises[exercise.id] &&
+        (activeSession.setValues[exercise.id] ?? []).some(
+          (value, index) =>
+            activeSession.completedSets[exercise.id]?.[index] &&
+            (!Number.isFinite(value.reps) || value.reps < 1),
+        ),
+    );
+    if (hasInvalidCompletedSet) {
+      closeEffortPrompt();
+      Alert.alert(
+        t("Wiederholungen prüfen", "Check repetitions", "Sprawdź powtórzenia"),
+        t(
+          "Ein abgehakter Satz braucht mindestens eine Wiederholung. Korrigiere den Wert oder entferne den Haken, bevor du das Training abschließt.",
+          "A completed set needs at least one repetition. Correct the value or uncheck the set before finishing the workout.",
+          "Ukończona seria wymaga co najmniej jednego powtórzenia. Popraw wartość lub odznacz serię przed zakończeniem treningu.",
+        ),
+      );
+      return;
+    }
     finishingRef.current = true;
     setFinishing(true);
     try {
-      await sessionWriteQueue.invalidateAndDrain();
-      await saveActiveSession(activeSession);
+      await saveActiveSession(activeSession, expectedGeneration);
       const completedAt = new Date(
         finishRequestedAtRef.current ?? Date.now(),
       ).toISOString();
@@ -815,11 +1197,14 @@ export default function ActiveWorkoutScreen() {
             entry.exercises
               .filter(
                 (item) =>
-                  item.exerciseId === exercise.id ||
-                  item.name.trim().toLocaleLowerCase("de-DE") ===
-                    exercise.name.trim().toLocaleLowerCase("de-DE"),
+                  !item.skipped &&
+                  (item.exerciseId === exercise.id ||
+                    item.name.trim().toLocaleLowerCase("de-DE") ===
+                      exercise.name.trim().toLocaleLowerCase("de-DE")),
               )
-              .flatMap((item) => item.sets),
+              // Older backups can still contain draft weights on unperformed
+              // sets. They are not performances a new record must surpass.
+              .flatMap((item) => item.sets.filter((set) => set.reps > 0)),
           );
           const bestReps = Math.max(0, ...previousSets.map((set) => set.reps));
           const bestWeightKg = Math.max(
@@ -944,8 +1329,19 @@ export default function ActiveWorkoutScreen() {
           }),
         };
       });
-      await finalizeWorkoutStorage(updatedWorkouts, [historyEntry, ...history]);
+      const completedWorkout = updatedWorkouts.find(
+        (item) => item.id === workout.id,
+      );
+      if (!completedWorkout) throw new Error("workout-not-found");
+      await finalizeCompletedWorkout(
+        completedWorkout,
+        historyEntry,
+        expectedGeneration,
+      );
+      void cancelRestTimerNotification();
       sessionRef.current = null;
+      setTimerRunning(false);
+      setRestDisplayRemaining(0);
       finishRequestedAtRef.current = null;
       setEffortPromptVisible(false);
       setCompletionSummary({
@@ -964,7 +1360,17 @@ export default function ActiveWorkoutScreen() {
         effort,
       });
       hapticSuccess();
-    } catch {
+      if (completedHistorySets.some((set) => set.reps > 0))
+        void playAppSound("workoutComplete", feedbackSettingsRef.current);
+    } catch (error) {
+      if (
+        error instanceof WorkoutDataChangedError ||
+        error instanceof ActiveSessionChangedError
+      ) {
+        sessionRef.current = null;
+        setLoadIssue("failed");
+        return;
+      }
       finishRequestedAtRef.current = null;
       setEffortPromptVisible(false);
       Alert.alert(
@@ -986,12 +1392,15 @@ export default function ActiveWorkoutScreen() {
   }
 
   async function shareTrainingStory() {
-    if (!completionSummary || !storyRef.current || sharingStory) return;
+    if (!completionSummary || !storyRef.current || sharingStoryRef.current)
+      return;
+    sharingStoryRef.current = true;
     setSharingStory(true);
     try {
-      const pixelRatio = PixelRatio.get();
-      const width = 1080 / pixelRatio;
-      const height = 1920 / pixelRatio;
+      const { width, height } = trainingStoryCaptureSize(
+        Platform.OS,
+        PixelRatio.get(),
+      );
 
       if (Platform.OS === "web") {
         const dataUri = await captureRef(storyRef.current, {
@@ -1019,15 +1428,21 @@ export default function ActiveWorkoutScreen() {
         width,
         height,
       });
-      await Sharing.shareAsync(uri, {
-        mimeType: "image/png",
-        UTI: "public.png",
-        dialogTitle: t(
-          "Training teilen",
-          "Share workout",
-          "Udostępnij trening",
-        ),
-      });
+      try {
+        await Sharing.shareAsync(uri, {
+          mimeType: "image/png",
+          UTI: "public.png",
+          dialogTitle: t(
+            "Training teilen",
+            "Share workout",
+            "Udostępnij trening",
+          ),
+        });
+      } finally {
+        // The share target has finished reading. Release only this capture,
+        // including cancellation/failure; never touch the user's saved copy.
+        releaseCapture(uri);
+      }
       hapticSuccess();
     } catch {
       hapticWarning();
@@ -1044,6 +1459,7 @@ export default function ActiveWorkoutScreen() {
         ),
       );
     } finally {
+      sharingStoryRef.current = false;
       setSharingStory(false);
     }
   }
@@ -1056,7 +1472,7 @@ export default function ActiveWorkoutScreen() {
           size={32}
           color={colors.muted}
         />
-        <Text className="mt-4 text-center text-2xl font-black text-foreground">
+        <Text className="mt-4 text-center text-2xl font-semibold text-foreground">
           {loadIssue === "missing"
             ? t(
                 "Workout nicht gefunden",
@@ -1086,13 +1502,14 @@ export default function ActiveWorkoutScreen() {
             minWidth: 190,
             alignItems: "center",
             borderRadius: ZAYMAX_DESIGN.radius.round,
+            borderCurve: "continuous",
             backgroundColor: ZAYMAX_DESIGN.colors.action,
             paddingVertical: 14,
             paddingHorizontal: 20,
             opacity: pressed ? 0.75 : 1,
           })}
         >
-          <Text className="font-black text-background">
+          <Text className="font-semibold text-background">
             {t("Zur Startseite", "Go to home", "Wróć do strony głównej")}
           </Text>
         </Pressable>
@@ -1126,7 +1543,11 @@ export default function ActiveWorkoutScreen() {
             accessibilityLabel={t("Zurück", "Back")}
             onPress={() => {
               hapticTap();
-              router.back();
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/");
+              }
             }}
             style={{ marginRight: 8 }}
             surfaceStyle={{
@@ -1149,13 +1570,16 @@ export default function ActiveWorkoutScreen() {
             >
               <GoldAccent />
               <Text
-                className="text-xs font-black uppercase tracking-[2px] text-muted"
-                style={{ flexShrink: 1 }}
+                className="text-muted"
+                style={{ ...ZAYMAX_DESIGN.typography.eyebrow, flexShrink: 1 }}
               >
                 {t("AKTIVES TRAINING", "ACTIVE WORKOUT")}
               </Text>
             </View>
-            <Text className="mt-1 text-3xl font-bold text-foreground">
+            <Text
+              className="mt-1 text-foreground"
+              style={ZAYMAX_DESIGN.typography.pageTitle}
+            >
               {workout.title}
             </Text>
           </View>
@@ -1171,9 +1595,10 @@ export default function ActiveWorkoutScreen() {
               alignItems: "center",
               justifyContent: "center",
               gap: 7,
-              borderWidth: 1,
+              borderWidth: StyleSheet.hairlineWidth,
               borderColor: colors.border,
               borderRadius: ZAYMAX_DESIGN.radius.round,
+              borderCurve: "continuous",
               backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
               paddingHorizontal: 10,
               paddingVertical: 8,
@@ -1184,9 +1609,10 @@ export default function ActiveWorkoutScreen() {
               <Text
                 style={{
                   color: colors.muted,
-                  fontSize: 8,
-                  fontWeight: "900",
-                  letterSpacing: 0.8,
+                  fontSize: 10,
+                  lineHeight: 14,
+                  fontWeight: "600",
+                  letterSpacing: 0.4,
                 }}
               >
                 {t("ZEIT", "TIME", "CZAS")}
@@ -1196,7 +1622,7 @@ export default function ActiveWorkoutScreen() {
                   marginTop: 1,
                   color: colors.foreground,
                   fontSize: 14,
-                  fontWeight: "900",
+                  fontWeight: "700",
                   fontVariant: ["tabular-nums"],
                 }}
               >
@@ -1211,27 +1637,34 @@ export default function ActiveWorkoutScreen() {
           style={{
             position: "relative",
             overflow: "hidden",
-            borderWidth: 1,
+            borderWidth: StyleSheet.hairlineWidth,
             borderColor: colors.border,
             borderRadius: ZAYMAX_DESIGN.radius.card,
+            borderCurve: "continuous",
             backgroundColor: "transparent",
             ...ZAYMAX_DESIGN.shadow,
           }}
         >
           <GlassMaterial intensity={28} />
-          <View className="flex-row items-end justify-between">
+          <View
+            className="flex-row items-end justify-between"
+            style={{ flexWrap: "wrap", gap: 8 }}
+          >
             <View>
               <View
                 style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
               >
-                <Text className="text-xs font-black uppercase tracking-[2px] text-muted">
+                <Text
+                  className="text-muted"
+                  style={ZAYMAX_DESIGN.typography.eyebrow}
+                >
                   {t("FORTSCHRITT", "PROGRESS")}
                 </Text>
                 <Animated.View style={emeraldStyle} pointerEvents="none">
                   <GoldAccent variant="dot" />
                 </Animated.View>
               </View>
-              <Text className="mt-2 text-4xl font-black text-foreground">
+              <Text className="mt-2 text-4xl font-semibold text-foreground">
                 {completedCount}
                 <Text className="text-base font-medium text-muted">
                   {" "}
@@ -1241,14 +1674,19 @@ export default function ActiveWorkoutScreen() {
             </View>
             {improvement ? (
               <View
+                testID="active-progress-gains"
                 style={{
                   flexDirection: "row",
+                  flexWrap: "wrap",
+                  width: stackedNumberFields ? "100%" : undefined,
+                  maxWidth: "100%",
                   alignItems: "center",
                   gap: 9,
-                  borderWidth: 1,
+                  borderWidth: StyleSheet.hairlineWidth,
                   borderColor: colors.border,
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                   borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
                   paddingHorizontal: 9,
                   paddingVertical: 6,
                 }}
@@ -1290,10 +1728,13 @@ export default function ActiveWorkoutScreen() {
           </View>
         </View>
 
-        <Text className="mt-8 text-xl font-black uppercase text-foreground">
+        <Text
+          className="mt-8 text-foreground"
+          style={ZAYMAX_DESIGN.typography.sectionTitle}
+        >
           {t("Deine Sätze", "Your sets")}
         </Text>
-        <Text className="mt-1 text-sm text-muted">
+        <Text className="mt-1 text-muted" style={ZAYMAX_DESIGN.typography.body}>
           {t(
             "Passe Satzanzahl, Wiederholungen und Gewicht direkt an.",
             "Adjust sets, repetitions and weight directly.",
@@ -1307,24 +1748,37 @@ export default function ActiveWorkoutScreen() {
           return (
             <Animated.View
               key={exercise.id}
-              entering={FadeInDown.delay(
-                Math.min(exerciseIndex * 35, 140),
-              ).duration(ZAYMAX_DESIGN.motion.standard)}
-              layout={Layout.duration(ZAYMAX_DESIGN.motion.quick)}
-              className="mt-3 bg-surface p-4"
+              entering={
+                reduceMotion
+                  ? undefined
+                  : FadeInDown.delay(
+                      Math.min(exerciseIndex * 35, 140),
+                    ).duration(ZAYMAX_DESIGN.motion.standard)
+              }
+              layout={
+                reduceMotion
+                  ? undefined
+                  : Layout.duration(ZAYMAX_DESIGN.motion.quick)
+              }
               style={{
+                marginTop: 12,
+                padding: 16,
                 position: "relative",
                 overflow: "hidden",
-                borderWidth: 1,
+                borderWidth: StyleSheet.hairlineWidth,
                 borderColor: skipped ? colors.muted : colors.border,
                 borderRadius: ZAYMAX_DESIGN.radius.card,
+                borderCurve: "continuous",
                 backgroundColor: "transparent",
               }}
             >
               <GlassMaterial intensity={skipped ? 15 : 24} />
               <View className="flex-row items-center justify-between">
                 <View className="flex-1 pr-3">
-                  <Text className="text-lg font-black text-foreground">
+                  <Text
+                    className="text-foreground"
+                    style={ZAYMAX_DESIGN.typography.sectionTitle}
+                  >
                     {exercise.name}
                   </Text>
                   <Text className="mt-1 text-sm text-muted">
@@ -1339,7 +1793,9 @@ export default function ActiveWorkoutScreen() {
                 </View>
                 <View className="flex-row gap-2">
                   <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel={t("Satz entfernen", "Remove set")}
+                    hitSlop={3}
                     onPress={() => removeSet(exercise.id)}
                     disabled={skipped || values.length <= 1}
                     style={({ pressed }) => [
@@ -1349,7 +1805,8 @@ export default function ActiveWorkoutScreen() {
                         alignItems: "center",
                         justifyContent: "center",
                         borderRadius: ZAYMAX_DESIGN.radius.round,
-                        borderWidth: 1,
+                        borderCurve: "continuous",
+                        borderWidth: StyleSheet.hairlineWidth,
                         borderColor: colors.border,
                         opacity:
                           skipped || values.length <= 1
@@ -1367,7 +1824,9 @@ export default function ActiveWorkoutScreen() {
                     />
                   </Pressable>
                   <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel={t("Satz hinzufügen", "Add set")}
+                    hitSlop={3}
                     onPress={() => addSet(exercise.id)}
                     disabled={skipped || values.length >= 20}
                     style={({ pressed }) => [
@@ -1377,8 +1836,9 @@ export default function ActiveWorkoutScreen() {
                         alignItems: "center",
                         justifyContent: "center",
                         borderRadius: ZAYMAX_DESIGN.radius.round,
-                        borderWidth: 1,
-                        borderColor: colors.primary,
+                        borderCurve: "continuous",
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: ZAYMAX_DESIGN.colors.borderStrong,
                         opacity:
                           skipped || values.length >= 20
                             ? 0.3
@@ -1398,8 +1858,10 @@ export default function ActiveWorkoutScreen() {
               </View>
 
               <Pressable
+                testID="active-skip-exercise"
                 accessibilityRole="button"
                 accessibilityState={{ selected: skipped }}
+                aria-pressed={skipped}
                 accessibilityLabel={
                   skipped
                     ? t(
@@ -1415,25 +1877,35 @@ export default function ActiveWorkoutScreen() {
                 }
                 onPress={() => toggleExerciseSkipped(exercise.id)}
                 style={({ pressed }) => ({
-                  minHeight: 42,
+                  minHeight: 44,
                   marginTop: 13,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 8,
                   borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderWidth: 1,
-                  borderColor: skipped ? colors.foreground : colors.border,
-                  backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+                  borderCurve: "continuous",
+                  backgroundColor: skipped
+                    ? ZAYMAX_DESIGN.colors.surfaceSoft
+                    : "transparent",
                   opacity: pressed ? 0.6 : 1,
                 })}
               >
                 <IconSymbol
                   name={skipped ? "arrow.counterclockwise" : "chevron.right"}
                   size={18}
-                  color={colors.foreground}
+                  color={skipped ? colors.foreground : colors.muted}
                 />
-                <Text className="text-sm font-black text-foreground">
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    color: skipped ? colors.foreground : colors.muted,
+                    flexShrink: 1,
+                    textAlign: "center",
+                  }}
+                >
                   {skipped
                     ? t("Doch trainieren", "Train it", "Wykonaj ćwiczenie")
                     : t("Heute auslassen", "Skip today", "Pomiń dzisiaj")}
@@ -1445,7 +1917,8 @@ export default function ActiveWorkoutScreen() {
                   style={{
                     marginTop: 12,
                     borderRadius: ZAYMAX_DESIGN.radius.nested,
-                    borderWidth: 1,
+                    borderCurve: "continuous",
+                    borderWidth: StyleSheet.hairlineWidth,
                     borderColor: colors.border,
                     backgroundColor: colors.background,
                     padding: 14,
@@ -1480,14 +1953,16 @@ export default function ActiveWorkoutScreen() {
                   return (
                     <View
                       key={setIndex}
+                      testID="active-set-surface"
                       style={{
                         position: "relative",
                         overflow: "hidden",
                         borderRadius: ZAYMAX_DESIGN.radius.nested,
-                        borderWidth: 1,
+                        borderCurve: "continuous",
+                        borderWidth: StyleSheet.hairlineWidth,
                         borderColor: checked
                           ? ZAYMAX_DESIGN.colors.emeraldLine
-                          : colors.border,
+                          : "transparent",
                         backgroundColor: checked
                           ? ZAYMAX_DESIGN.colors.successSoft
                           : colors.background,
@@ -1500,10 +1975,15 @@ export default function ActiveWorkoutScreen() {
                       improvement.weightGainKg > 0 ? (
                         <EmeraldConfetti burst={improvement.sequence} />
                       ) : null}
-                      <View className="flex-row items-center">
+                      <View
+                        className="flex-row items-center"
+                        style={{ flexWrap: "wrap", rowGap: 8 }}
+                      >
                         <Pressable
                           accessibilityRole="checkbox"
+                          hitSlop={5}
                           accessibilityState={{ checked }}
+                          aria-checked={checked}
                           accessibilityLabel={t(
                             `Satz ${setIndex + 1} abhaken`,
                             `Complete set ${setIndex + 1}`,
@@ -1517,7 +1997,8 @@ export default function ActiveWorkoutScreen() {
                               alignItems: "center",
                               justifyContent: "center",
                               borderRadius: ZAYMAX_DESIGN.radius.round,
-                              borderWidth: 1,
+                              borderCurve: "continuous",
+                              borderWidth: StyleSheet.hairlineWidth,
                               borderColor: checked
                                 ? ZAYMAX_DESIGN.colors.success
                                 : colors.muted,
@@ -1532,7 +2013,7 @@ export default function ActiveWorkoutScreen() {
                             <Text
                               style={{
                                 color: colors.background,
-                                fontWeight: "900",
+                                fontWeight: "700",
                               }}
                             >
                               ✓
@@ -1544,8 +2025,8 @@ export default function ActiveWorkoutScreen() {
                             marginLeft: 11,
                             flex: 1,
                             fontSize: 12,
-                            fontWeight: "800",
-                            letterSpacing: 1.2,
+                            fontWeight: "600",
+                            letterSpacing: 0.4,
                             color: colors.muted,
                           }}
                         >
@@ -1554,14 +2035,16 @@ export default function ActiveWorkoutScreen() {
                         </Text>
                         {hasGain ? (
                           <View
+                            testID="active-set-gains"
                             style={{
                               flexDirection: "row",
+                              flexWrap: "wrap",
+                              width: stackedNumberFields ? "100%" : undefined,
+                              maxWidth: "100%",
                               alignItems: "center",
                               gap: 7,
-                              borderWidth: 1,
-                              borderColor: colors.border,
-                              backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                               borderRadius: ZAYMAX_DESIGN.radius.round,
+                              borderCurve: "continuous",
                               paddingHorizontal: 7,
                               paddingVertical: 4,
                             }}
@@ -1584,8 +2067,18 @@ export default function ActiveWorkoutScreen() {
                         ) : null}
                       </View>
 
-                      <View className="mt-3 flex-row gap-2">
+                      <View
+                        testID="active-set-fields"
+                        style={{
+                          marginTop: 12,
+                          flexDirection: stackedNumberFields ? "column" : "row",
+                          gap: 8,
+                        }}
+                      >
                         <NumberField
+                          stacked={stackedNumberFields}
+                          fieldId={`${exercise.id}:${setIndex}:reps`}
+                          onInputFocusChange={onInputFocusChange}
                           label={t("Wiederholungen", "Repetitions")}
                           value={value.reps}
                           integer
@@ -1601,6 +2094,9 @@ export default function ActiveWorkoutScreen() {
                           }
                         />
                         <NumberField
+                          stacked={stackedNumberFields}
+                          fieldId={`${exercise.id}:${setIndex}:weight`}
+                          onInputFocusChange={onInputFocusChange}
                           label={t(
                             `Gewicht (${weightUnit})`,
                             `Weight (${weightUnit})`,
@@ -1624,7 +2120,7 @@ export default function ActiveWorkoutScreen() {
                       <Text
                         style={{
                           marginTop: 10,
-                          fontSize: 11,
+                          ...ZAYMAX_DESIGN.typography.caption,
                           color: colors.muted,
                         }}
                       >
@@ -1639,44 +2135,52 @@ export default function ActiveWorkoutScreen() {
                 })}
               </View>
 
-              <Pressable
-                onPress={startRest}
-                style={({ pressed }) => [
-                  {
-                    marginTop: 13,
-                    alignSelf: "flex-start",
-                    display: skipped ? "none" : "flex",
-                    opacity: pressed ? 0.55 : 1,
-                  },
-                ]}
-              >
-                <Text className="text-sm font-semibold text-muted">
-                  {t("Pause starten", "Start rest")}
-                </Text>
-              </Pressable>
+              {feedbackSettings.restTimerEnabled && (
+                <Pressable
+                  onPress={startRest}
+                  style={({ pressed }) => [
+                    {
+                      marginTop: 13,
+                      alignSelf: "flex-start",
+                      display: skipped ? "none" : "flex",
+                      opacity: pressed ? 0.55 : 1,
+                    },
+                  ]}
+                >
+                  <Text className="text-sm font-semibold text-muted">
+                    {t("Pause starten", "Start rest")}
+                  </Text>
+                </Pressable>
+              )}
             </Animated.View>
           );
         })}
 
-        <Pressable
+        <MotionPressable
+          accessibilityRole="button"
           onPress={finish}
           disabled={aborting || finishing}
           style={({ pressed }) => [
             {
               marginTop: 20,
               borderRadius: ZAYMAX_DESIGN.radius.round,
+              borderCurve: "continuous",
               backgroundColor: ZAYMAX_DESIGN.colors.action,
               paddingVertical: 16,
               opacity: aborting || finishing ? 0.4 : pressed ? 0.8 : 1,
             },
           ]}
         >
-          <Text className="text-center font-black tracking-[0.4px] text-background">
+          <Text
+            className="text-center text-background"
+            style={ZAYMAX_DESIGN.typography.button}
+          >
             {t("Workout beenden", "Finish workout")}
           </Text>
-        </Pressable>
+        </MotionPressable>
 
-        <Pressable
+        <MotionPressable
+          accessibilityRole="button"
           accessibilityLabel={t(
             "Training ohne Speichern abbrechen",
             "Cancel workout without saving",
@@ -1688,7 +2192,8 @@ export default function ActiveWorkoutScreen() {
             {
               marginTop: 10,
               borderRadius: ZAYMAX_DESIGN.radius.round,
-              borderWidth: 1,
+              borderCurve: "continuous",
+              borderWidth: StyleSheet.hairlineWidth,
               borderColor: colors.border,
               backgroundColor: colors.surface,
               paddingVertical: 14,
@@ -1696,40 +2201,41 @@ export default function ActiveWorkoutScreen() {
             },
           ]}
         >
-          <Text className="text-center font-bold text-muted">
+          <Text
+            className="text-center text-muted"
+            style={ZAYMAX_DESIGN.typography.button}
+          >
             {aborting
               ? t("Wird abgebrochen …", "Cancelling …", "Przerywanie …")
               : t("Training abbrechen", "Cancel workout", "Przerwij trening")}
           </Text>
-        </Pressable>
+        </MotionPressable>
       </ScrollView>
 
-      {!effortPromptVisible && !completionSummary && !sharePreviewVisible && (
-        <View
-          pointerEvents="box-none"
-          onLayout={(event) =>
-            setRestDockHeight(event.nativeEvent.layout.height)
-          }
-          style={{
-            position: "absolute",
-            left: ZAYMAX_DESIGN.spacing.screen,
-            right: ZAYMAX_DESIGN.spacing.screen,
-            bottom: restDockBottom,
-            ...ZAYMAX_DESIGN.shadow,
-          }}
-        >
-          <WorkoutRestTimer
-            time={timerText}
-            running={timerRunning}
-            disabled={aborting || finishing}
-            onToggle={() => {
-              if (timerRunning) pauseRest();
-              else resumeRest();
-            }}
-            onReset={resetRest}
-          />
-        </View>
-      )}
+      {feedbackSettings.restTimerEnabled &&
+        !effortPromptVisible &&
+        !completionSummary &&
+        !sharePreviewVisible && (
+          <WorkoutRestDock
+            hidden={editingNumbers}
+            bottom={restDockBottom}
+            height={restDockHeight}
+            onHeightChange={setRestDockHeight}
+          >
+            <WorkoutRestTimer
+              time={timerText}
+              running={timerRunning}
+              disabled={aborting || finishing}
+              extendDisabled={restDisplayRemaining >= 600}
+              onExtend={extendRest}
+              onToggle={() => {
+                if (sessionRef.current?.restEndsAt) pauseRest();
+                else resumeRest();
+              }}
+              onReset={resetRest}
+            />
+          </WorkoutRestDock>
+        )}
 
       <Modal
         visible={effortPromptVisible}
@@ -1743,7 +2249,9 @@ export default function ActiveWorkoutScreen() {
           contentContainerStyle={{
             flexGrow: 1,
             justifyContent: "center",
-            padding: 22,
+            paddingHorizontal: 22,
+            paddingTop: Math.max(insets.top, 22),
+            paddingBottom: Math.max(insets.bottom, 22),
           }}
         >
           <View
@@ -1751,7 +2259,8 @@ export default function ActiveWorkoutScreen() {
               position: "relative",
               overflow: "hidden",
               borderRadius: ZAYMAX_DESIGN.radius.hero,
-              borderWidth: 1,
+              borderCurve: "continuous",
+              borderWidth: StyleSheet.hairlineWidth,
               borderColor: colors.border,
               backgroundColor: "transparent",
               padding: 20,
@@ -1763,10 +2272,16 @@ export default function ActiveWorkoutScreen() {
               intensity={34}
               radius={ZAYMAX_DESIGN.radius.hero}
             />
-            <Text className="text-xs font-black uppercase tracking-[2px] text-muted">
+            <Text
+              className="text-muted"
+              style={ZAYMAX_DESIGN.typography.eyebrow}
+            >
               {t("TRAINING ABGESCHLOSSEN", "WORKOUT COMPLETED")}
             </Text>
-            <Text className="mt-2 text-3xl font-black uppercase text-foreground">
+            <Text
+              className="mt-2 text-foreground"
+              style={ZAYMAX_DESIGN.typography.pageTitle}
+            >
               {t("Wie war’s?", "How was it?")}
             </Text>
             <Text className="mt-2 text-sm leading-5 text-muted">
@@ -1779,6 +2294,7 @@ export default function ActiveWorkoutScreen() {
               {EFFORT_OPTIONS.map((option) => (
                 <Pressable
                   key={option.value}
+                  testID="workout-effort-option"
                   disabled={finishing}
                   onPress={() => {
                     hapticSelection();
@@ -1788,21 +2304,32 @@ export default function ActiveWorkoutScreen() {
                     {
                       minHeight: 56,
                       flexDirection: "row",
+                      flexWrap: "wrap",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      columnGap: 10,
+                      rowGap: 4,
                       borderRadius: ZAYMAX_DESIGN.radius.nested,
-                      borderWidth: 1,
+                      borderCurve: "continuous",
+                      borderWidth: StyleSheet.hairlineWidth,
                       borderColor: colors.border,
                       backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
                       paddingHorizontal: 15,
+                      paddingVertical: 10,
                       opacity: finishing ? 0.45 : pressed ? 0.65 : 1,
                     },
                   ]}
                 >
-                  <Text className="font-bold text-foreground">
+                  <Text
+                    className="font-bold text-foreground"
+                    style={{ flexShrink: 1, maxWidth: "100%" }}
+                  >
                     {t(option.deLabel, option.enLabel, option.plLabel)}
                   </Text>
-                  <Text className="text-sm text-muted">
+                  <Text
+                    className="text-sm text-muted"
+                    style={{ flexShrink: 1, maxWidth: "100%" }}
+                  >
                     {t(option.deDetail, option.enDetail, option.plDetail)}
                   </Text>
                 </Pressable>
@@ -1835,7 +2362,7 @@ export default function ActiveWorkoutScreen() {
       <Modal
         visible={Boolean(completionSummary) && !sharePreviewVisible}
         transparent
-        animationType="fade"
+        animationType={reduceMotion ? "none" : "fade"}
         onRequestClose={() => {}}
       >
         <ScrollView
@@ -1844,7 +2371,9 @@ export default function ActiveWorkoutScreen() {
           contentContainerStyle={{
             flexGrow: 1,
             justifyContent: "center",
-            padding: 22,
+            paddingHorizontal: 22,
+            paddingTop: Math.max(insets.top, 22),
+            paddingBottom: Math.max(insets.bottom, 22),
           }}
         >
           {completionSummary ? (
@@ -1853,7 +2382,8 @@ export default function ActiveWorkoutScreen() {
                 position: "relative",
                 overflow: "hidden",
                 borderRadius: ZAYMAX_DESIGN.radius.hero,
-                borderWidth: 1,
+                borderCurve: "continuous",
+                borderWidth: StyleSheet.hairlineWidth,
                 borderColor: colors.border,
                 backgroundColor: "transparent",
                 padding: 20,
@@ -1865,11 +2395,28 @@ export default function ActiveWorkoutScreen() {
                 intensity={34}
                 radius={ZAYMAX_DESIGN.radius.hero}
               />
-              <Text className="text-xs font-black uppercase tracking-[2px] text-muted">
+              <Text
+                className="text-muted"
+                style={ZAYMAX_DESIGN.typography.eyebrow}
+              >
                 {t("WORKOUT GESPEICHERT", "WORKOUT SAVED")}
               </Text>
-              <Text className="mt-2 text-3xl font-black uppercase text-foreground">
+              <Text
+                className="mt-2 text-foreground"
+                style={ZAYMAX_DESIGN.typography.pageTitle}
+              >
                 {t("Stark abgeschlossen.", "Strong finish.")}
+              </Text>
+              <Text
+                testID="workout-summary-title"
+                className="mt-3 text-foreground"
+                style={{
+                  ...ZAYMAX_DESIGN.typography.body,
+                  fontWeight: "500",
+                  flexShrink: 1,
+                }}
+              >
+                {completionSummary.workoutTitle}
               </Text>
               <Text className="mt-2 text-sm text-muted">
                 {t("Gefühl", "Feeling")} ·{" "}
@@ -1889,66 +2436,93 @@ export default function ActiveWorkoutScreen() {
                     )
                   : ""}
               </Text>
-              <View className="mt-5 flex-row flex-wrap gap-2">
-                <SummaryMetric
-                  label={t("Dauer", "Duration")}
-                  value={formatWorkoutDuration(
-                    completionSummary.durationSeconds,
-                    language,
-                  )}
-                  colors={colors}
-                />
-                <SummaryMetric
-                  label={t("Sätze", "Sets")}
-                  value={String(completionSummary.completedSets)}
-                  colors={colors}
-                />
-                <SummaryMetric
-                  label={t("Volumen", "Volume")}
-                  value={formatVolume(
-                    completionSummary.totalVolumeKg,
-                    weightUnit,
-                  )}
-                  colors={colors}
-                />
-                <SummaryMetric
-                  label={t("Sätze verbessert", "Sets improved")}
-                  value={String(completionSummary.improvementCount)}
-                  colors={colors}
-                  accent={completionSummary.improvementCount > 0}
-                />
-                <SummaryMetric
-                  label={t("Neue Übungsrekorde", "New exercise records")}
-                  value={String(completionSummary.personalBestCount)}
-                  colors={colors}
-                  accent={completionSummary.personalBestCount > 0}
-                  wide
-                />
-              </View>
               <View
+                testID="workout-summary-results"
                 style={{
-                  marginTop: 10,
+                  marginTop: 20,
                   borderRadius: ZAYMAX_DESIGN.radius.nested,
-                  borderWidth: 1,
-                  borderColor: colors.border,
+                  borderCurve: "continuous",
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-                  padding: 13,
+                  padding: 14,
                 }}
               >
-                <Text className="text-xs font-bold leading-5 text-muted">
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}
+                >
+                  <SummaryMetric
+                    label={t("Dauer", "Duration")}
+                    value={formatWorkoutDuration(
+                      completionSummary.durationSeconds,
+                      language,
+                    )}
+                    colors={colors}
+                  />
+                  <SummaryMetric
+                    label={t("Sätze", "Sets")}
+                    value={String(completionSummary.completedSets)}
+                    colors={colors}
+                  />
+                  <SummaryMetric
+                    label={t("Volumen", "Volume")}
+                    value={formatVolume(
+                      completionSummary.totalVolumeKg,
+                      weightUnit,
+                    )}
+                    colors={colors}
+                    wide
+                  />
+                </View>
+                <View
+                  testID="workout-summary-achievements"
+                  style={{
+                    marginTop: 18,
+                    paddingTop: 16,
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: colors.border,
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 16,
+                  }}
+                >
+                  <SummaryMetric
+                    label={t("Sätze verbessert", "Sets improved")}
+                    value={String(completionSummary.improvementCount)}
+                    colors={colors}
+                    accent={completionSummary.improvementCount > 0}
+                    secondary
+                  />
+                  <SummaryMetric
+                    label={t("Neue Übungsrekorde", "New exercise records")}
+                    value={String(completionSummary.personalBestCount)}
+                    colors={colors}
+                    accent={completionSummary.personalBestCount > 0}
+                    secondary
+                  />
+                </View>
+                <Text
+                  className="mt-4 text-muted"
+                  style={ZAYMAX_DESIGN.typography.caption}
+                >
                   {t(
                     "Sätze verbessert: mehr Wiederholungen oder Gewicht als beim letzten Training.",
                     "Sets improved: more repetitions or weight than in your last workout.",
                   )}
                 </Text>
-                <Text className="mt-1 text-xs font-bold leading-5 text-muted">
+                <Text
+                  className="mt-1 text-muted"
+                  style={ZAYMAX_DESIGN.typography.caption}
+                >
                   {t(
                     "Neue Übungsrekorde: dein bisher höchster Wert bei Wiederholungen oder Gewicht.",
                     "New exercise records: your highest repetition or weight value so far.",
                   )}
                 </Text>
               </View>
+              <View style={{ marginTop: 12 }}>
+                <TrainingStreak chooseDays={false} />
+              </View>
               <Pressable
+                testID="workout-summary-share"
                 accessibilityLabel={t(
                   "Training als Story teilen",
                   "Share workout as a story",
@@ -1961,13 +2535,16 @@ export default function ActiveWorkoutScreen() {
                 style={({ pressed }) => ({
                   minHeight: 50,
                   marginTop: 18,
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 9,
                   borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderWidth: 1,
-                  borderColor: colors.foreground,
+                  borderCurve: "continuous",
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: ZAYMAX_DESIGN.colors.borderStrong,
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
                   opacity: pressed ? 0.65 : 1,
                 })}
@@ -1977,11 +2554,19 @@ export default function ActiveWorkoutScreen() {
                   size={19}
                   color={colors.foreground}
                 />
-                <Text className="font-black tracking-[0.3px] text-foreground">
+                <Text
+                  className="text-foreground"
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    flexShrink: 1,
+                    textAlign: "center",
+                  }}
+                >
                   {t("Training teilen", "Share workout", "Udostępnij trening")}
                 </Text>
               </Pressable>
               <Pressable
+                testID="workout-summary-close"
                 accessibilityLabel={t(
                   "Zusammenfassung schließen",
                   "Close summary",
@@ -1994,13 +2579,19 @@ export default function ActiveWorkoutScreen() {
                   {
                     marginTop: 10,
                     borderRadius: ZAYMAX_DESIGN.radius.round,
+                    borderCurve: "continuous",
                     backgroundColor: ZAYMAX_DESIGN.colors.action,
+                    minHeight: 50,
+                    paddingHorizontal: 14,
                     paddingVertical: 15,
                     opacity: pressed ? 0.75 : 1,
                   },
                 ]}
               >
-                <Text className="text-center font-black tracking-[0.4px] text-background">
+                <Text
+                  className="text-center text-background"
+                  style={ZAYMAX_DESIGN.typography.button}
+                >
                   {t("Fertig", "Done")}
                 </Text>
               </Pressable>
@@ -2024,7 +2615,9 @@ export default function ActiveWorkoutScreen() {
             flexGrow: 1,
             alignItems: "center",
             justifyContent: "center",
-            padding: 18,
+            paddingHorizontal: 18,
+            paddingTop: insets.top + 18,
+            paddingBottom: insets.bottom + 18,
           }}
         >
           {completionSummary ? (
@@ -2035,7 +2628,8 @@ export default function ActiveWorkoutScreen() {
                 width: "100%",
                 maxWidth: 390,
                 borderRadius: ZAYMAX_DESIGN.radius.hero,
-                borderWidth: 1,
+                borderCurve: "continuous",
+                borderWidth: StyleSheet.hairlineWidth,
                 borderColor: colors.border,
                 backgroundColor: "transparent",
                 padding: 16,
@@ -2047,18 +2641,22 @@ export default function ActiveWorkoutScreen() {
                 intensity={34}
                 radius={ZAYMAX_DESIGN.radius.hero}
               />
-              <Text className="text-xs font-black uppercase tracking-[2px] text-muted">
+              <Text
+                className="text-muted"
+                style={ZAYMAX_DESIGN.typography.eyebrow}
+              >
                 {t("STORY-VORSCHAU", "STORY PREVIEW", "PODGLĄD RELACJI")}
               </Text>
               <View
                 style={{
-                  width: "72%",
-                  maxWidth: 286,
+                  width: "100%",
+                  maxWidth: 360,
                   marginTop: 13,
                   alignSelf: "center",
                   overflow: "hidden",
                   borderRadius: ZAYMAX_DESIGN.radius.nested,
-                  borderWidth: 1,
+                  borderCurve: "continuous",
+                  borderWidth: StyleSheet.hairlineWidth,
                   borderColor: colors.border,
                 }}
               >
@@ -2069,6 +2667,7 @@ export default function ActiveWorkoutScreen() {
                 />
               </View>
               <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={t(
                   "Story jetzt teilen",
                   "Share story now",
@@ -2078,12 +2677,15 @@ export default function ActiveWorkoutScreen() {
                 onPress={() => void shareTrainingStory()}
                 style={({ pressed }) => ({
                   minHeight: 50,
+                  paddingHorizontal: 12,
+                  paddingVertical: 12,
                   marginTop: 14,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 9,
                   borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
                   backgroundColor: ZAYMAX_DESIGN.colors.action,
                   opacity: sharingStory ? 0.45 : pressed ? 0.75 : 1,
                 })}
@@ -2093,7 +2695,15 @@ export default function ActiveWorkoutScreen() {
                   size={19}
                   color={colors.background}
                 />
-                <Text className="font-black text-background">
+                <Text
+                  className="text-background"
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: "center",
+                  }}
+                >
                   {sharingStory
                     ? t(
                         "Bild wird erstellt …",
@@ -2144,33 +2754,35 @@ function SummaryMetric({
   colors,
   wide = false,
   accent = false,
+  secondary = false,
 }: {
   label: string;
   value: string;
   colors: any;
   wide?: boolean;
   accent?: boolean;
+  secondary?: boolean;
 }) {
+  const { fontScale } = useWindowDimensions();
   return (
     <View
+      testID="workout-summary-metric"
       style={{
-        width: wide ? "100%" : "48.5%",
-        borderRadius: ZAYMAX_DESIGN.radius.nested,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-        padding: 13,
+        flexBasis: wide || fontScale > 1.3 ? "100%" : "46%",
+        flexGrow: 1,
+        minWidth: 0,
+        maxWidth: "100%",
       }}
     >
       <Text
         style={{
-          fontSize: 10,
-          fontWeight: "800",
-          letterSpacing: 1.2,
+          fontSize: 12,
+          fontWeight: "500",
+          lineHeight: 17,
           color: colors.muted,
         }}
       >
-        {label.toUpperCase()}
+        {label}
       </Text>
       <View
         style={{
@@ -2181,9 +2793,16 @@ function SummaryMetric({
         }}
       >
         <Text
+          testID={
+            secondary
+              ? "workout-summary-detail-value"
+              : "workout-summary-primary-value"
+          }
           style={{
-            fontSize: 18,
-            fontWeight: "800",
+            fontSize: secondary ? 18 : 26,
+            lineHeight: secondary ? 24 : 32,
+            fontWeight: "600",
+            fontVariant: ["tabular-nums"],
             color: colors.foreground,
             flexShrink: 1,
           }}
@@ -2206,14 +2825,22 @@ function ProgressMark({
   size: number;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        maxWidth: "100%",
+        flexShrink: 1,
+      }}
+    >
       <IconSymbol name={icon} size={size} color={PROGRESS_GOLD} />
       <Text
         style={{
           marginLeft: 4,
+          flexShrink: 1,
           color: PROGRESS_GOLD,
           fontSize: 12,
-          fontWeight: "800",
+          fontWeight: "600",
         }}
       >
         {value}
@@ -2290,6 +2917,9 @@ function ConfettiPiece({
 }
 
 function NumberField({
+  stacked = false,
+  fieldId,
+  onInputFocusChange,
   label,
   value,
   integer = false,
@@ -2298,6 +2928,9 @@ function NumberField({
   onIncrease,
   onChange,
 }: {
+  stacked?: boolean;
+  fieldId: string;
+  onInputFocusChange: (fieldId: string, focused: boolean) => void;
   label: string;
   value: number;
   integer?: boolean;
@@ -2317,28 +2950,68 @@ function NumberField({
       : "";
   const [draft, setDraft] = useState(formattedValue);
   const [focused, setFocused] = useState(false);
+  const displayedValue = integer ? Math.round(value) : Number(value.toFixed(2));
+  const lastTypedValue = useRef(displayedValue);
+
+  useEffect(
+    () => () => onInputFocusChange(fieldId, false),
+    [fieldId, onInputFocusChange],
+  );
 
   useEffect(() => {
-    if (!focused) setDraft(formattedValue);
-  }, [focused, formattedValue]);
+    // Preserve partial input such as "20," only while it still represents the
+    // typed value. +/- and other external updates must remain visible in focus.
+    if (!focused || displayedValue !== lastTypedValue.current) {
+      setDraft(formattedValue);
+      lastTypedValue.current = displayedValue;
+    }
+  }, [focused, formattedValue, displayedValue]);
 
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      testID="active-number-field"
+      style={{
+        // Use only longhands: removing `flex` on a responsive web transition
+        // conflicts with the explicit flexShrink and can reset field sizing.
+        flexGrow: stacked ? 0 : 1,
+        flexBasis: stacked ? "auto" : 0,
+        width: stacked ? "100%" : undefined,
+        minWidth: 0,
+        flexShrink: 0,
+      }}
+    >
       <View
+        testID="active-number-controls"
         style={{
           marginBottom: 6,
           minHeight: 26,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
+          flexDirection: "column",
+          alignItems: "stretch",
+          gap: 6,
         }}
       >
-        <Text style={{ fontSize: 11, fontWeight: "700", color: colors.muted }}>
+        <Text
+          style={{
+            fontSize: 11,
+            lineHeight: 15,
+            fontWeight: "500",
+            color: colors.muted,
+            flexShrink: 1,
+          }}
+        >
           {label}
         </Text>
         {onDecrease && onIncrease ? (
-          <View style={{ flexDirection: "row", gap: 5 }}>
-            <Pressable
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 8,
+              flexShrink: 0,
+              alignSelf: "flex-end",
+            }}
+          >
+            <MotionPressable
+              accessibilityRole="button"
               accessibilityLabel={`${label} ${t("verringern", "decrease")}`}
               onPress={() => {
                 hapticSelection();
@@ -2346,20 +3019,22 @@ function NumberField({
               }}
               style={({ pressed }) => [
                 {
-                  width: 30,
-                  height: 30,
+                  width: 44,
+                  height: 44,
                   alignItems: "center",
                   justifyContent: "center",
                   borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderWidth: 1,
-                  borderColor: `${colors.primary}55`,
+                  borderCurve: "continuous",
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: colors.border,
                   opacity: pressed ? 0.55 : 1,
                 },
               ]}
             >
               <IconSymbol name="minus" size={15} color={colors.foreground} />
-            </Pressable>
-            <Pressable
+            </MotionPressable>
+            <MotionPressable
+              accessibilityRole="button"
               accessibilityLabel={`${label} ${t("erhöhen", "increase")}`}
               onPress={() => {
                 hapticSelection();
@@ -2367,19 +3042,20 @@ function NumberField({
               }}
               style={({ pressed }) => [
                 {
-                  width: 30,
-                  height: 30,
+                  width: 44,
+                  height: 44,
                   alignItems: "center",
                   justifyContent: "center",
                   borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderWidth: 1,
-                  borderColor: `${colors.primary}55`,
+                  borderCurve: "continuous",
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: colors.border,
                   opacity: pressed ? 0.55 : 1,
                 },
               ]}
             >
               <IconSymbol name="plus" size={15} color={colors.foreground} />
-            </Pressable>
+            </MotionPressable>
           </View>
         ) : null}
       </View>
@@ -2387,11 +3063,16 @@ function NumberField({
         accessibilityLabel={label}
         value={draft}
         selectTextOnFocus
-        maxLength={integer ? 3 : 7}
+        maxLength={integer ? 3 : 8}
+        maxFontSizeMultiplier={1.6}
         keyboardType={integer ? "number-pad" : "decimal-pad"}
-        onFocus={() => setFocused(true)}
+        onFocus={() => {
+          setFocused(true);
+          onInputFocusChange(fieldId, true);
+        }}
         onBlur={() => {
           setFocused(false);
+          onInputFocusChange(fieldId, false);
           setDraft(formattedValue);
         }}
         onChangeText={(text) => {
@@ -2410,20 +3091,31 @@ function NumberField({
               : normalized.replace(".", usesDecimalComma(language) ? "," : "."),
           );
           const parsed = Number(normalized);
-          if (normalized !== "" && Number.isFinite(parsed)) onChange(parsed);
-          if (normalized === "" && !integer) onChange(0);
+          if (normalized !== "" && Number.isFinite(parsed)) {
+            lastTypedValue.current = integer
+              ? Math.round(parsed)
+              : Number(parsed.toFixed(2));
+            onChange(parsed);
+          }
+          if (normalized === "" && !integer) {
+            lastTypedValue.current = 0;
+            onChange(0);
+          }
         }}
         style={{
-          height: 58,
+          minHeight: 58,
           borderRadius: ZAYMAX_DESIGN.radius.input,
-          borderWidth: 1,
+          borderCurve: "continuous",
+          borderWidth: StyleSheet.hairlineWidth,
           borderColor: colors.border,
           backgroundColor: colors.surface,
           paddingHorizontal: 10,
+          paddingVertical: 12,
           textAlign: "center",
           color: colors.foreground,
-          fontSize: 22,
-          fontWeight: "900",
+          fontSize: !stacked && draft.length > 6 ? 18 : 24,
+          fontWeight: "600",
+          fontVariant: ["tabular-nums"],
         }}
       />
     </View>

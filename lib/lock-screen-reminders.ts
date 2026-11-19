@@ -14,16 +14,19 @@ export type ScheduleLockScreenReminderResult =
   | { status: "unsupported" };
 
 export function configureLockScreenReminderHandler() {
-  if (Platform.OS !== "ios" || notificationHandlerConfigured) return;
-  notificationHandlerConfigured = true;
+  if (Platform.OS === "web" || notificationHandlerConfigured) return;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
+    handleNotification: async (notification) => ({
+      // The visible workout plays its own short tone. Never double it with a
+      // foreground OS banner/sound; iOS delivers the scheduled alert when locked.
+      shouldShowBanner:
+        notification?.request.content.data?.type !== "rest-timer",
+      shouldShowList: notification?.request.content.data?.type !== "rest-timer",
       shouldPlaySound: false,
       shouldSetBadge: false,
     }),
   });
+  notificationHandlerConfigured = true;
 }
 
 function isNotificationPermissionGranted(
@@ -77,9 +80,14 @@ export async function scheduleLockScreenReminder(
 }
 
 export async function dismissLockScreenReminder(identifier: string) {
+  if (Platform.OS !== "ios") return;
   await Promise.allSettled([
-    Notifications.cancelScheduledNotificationAsync(identifier),
-    Notifications.dismissNotificationAsync(identifier),
+    Promise.resolve().then(() =>
+      Notifications.cancelScheduledNotificationAsync(identifier),
+    ),
+    Promise.resolve().then(() =>
+      Notifications.dismissNotificationAsync(identifier),
+    ),
   ]);
 }
 
@@ -98,10 +106,18 @@ export async function getPresentedLockScreenReminderIds() {
 
 export async function dismissAllLockScreenReminders() {
   if (Platform.OS !== "ios") return;
-  const [presented, scheduled] = await Promise.all([
-    Notifications.getPresentedNotificationsAsync(),
-    Notifications.getAllScheduledNotificationsAsync(),
+  const [presentedResult, scheduledResult] = await Promise.allSettled([
+    Promise.resolve().then(() =>
+      Notifications.getPresentedNotificationsAsync(),
+    ),
+    Promise.resolve().then(() =>
+      Notifications.getAllScheduledNotificationsAsync(),
+    ),
   ]);
+  const presented =
+    presentedResult.status === "fulfilled" ? presentedResult.value : [];
+  const scheduled =
+    scheduledResult.status === "fulfilled" ? scheduledResult.value : [];
   const identifiers = new Set([
     ...presented
       .filter(
@@ -115,7 +131,25 @@ export async function dismissAllLockScreenReminders() {
       )
       .map((notification) => notification.identifier),
   ]);
-  await Promise.all(
-    [...identifiers].map((identifier) => dismissLockScreenReminder(identifier)),
+  // Finish every available cleanup even when another native query fails. Check
+  // both locations because a scheduled note may be delivered during this read.
+  const cleanup = await Promise.allSettled(
+    [...identifiers].flatMap((identifier) => [
+      Promise.resolve().then(() =>
+        Notifications.cancelScheduledNotificationAsync(identifier),
+      ),
+      Promise.resolve().then(() =>
+        Notifications.dismissNotificationAsync(identifier),
+      ),
+    ]),
   );
+  if (
+    presentedResult.status === "rejected" ||
+    scheduledResult.status === "rejected" ||
+    cleanup.some((result) => result.status === "rejected")
+  ) {
+    // Settings can accurately warn that native cleanup was only partial after
+    // reset/import; the single-note legacy helper intentionally stays best-effort.
+    throw new Error("Some journal notifications could not be removed");
+  }
 }

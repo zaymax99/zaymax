@@ -1,8 +1,10 @@
-import { View, type ViewProps } from "react-native";
-import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
+import { useId } from "react";
+import { StyleSheet, View, type ViewProps } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { SafeAreaView, type Edge } from "react-native-safe-area-context";
 
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
+import { useGlassPreferences } from "@/lib/glass-preferences";
 import { cn } from "@/lib/utils";
 
 export interface ScreenContainerProps extends ViewProps {
@@ -54,7 +56,7 @@ export function ScreenContainer({
       className={cn("flex-1", "bg-background", containerClassName)}
       {...props}
     >
-      <SmokedGlassBackdrop />
+      <AppBackdrop />
       <SafeAreaView
         edges={edges}
         className={cn("flex-1", safeAreaClassName)}
@@ -66,46 +68,46 @@ export function ScreenContainer({
   );
 }
 
-function SmokedGlassBackdrop() {
+function AppBackdrop() {
+  const gradientId = `zaymax-background-${useId().replace(/:/g, "")}`;
+  const { highContrast } = useGlassPreferences();
+
+  // A static viewport layer: it never joins the scroll content or intercepts taps.
+  // The opaque base also covers safe areas and remains black if SVG is unavailable.
   return (
     <View
+      testID="app-background"
       pointerEvents="none"
-      style={{ position: "absolute", inset: 0, overflow: "hidden" }}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.backdrop}
     >
-      <Svg width="100%" height="100%" preserveAspectRatio="none">
-        <Defs>
-          <RadialGradient id="topReflection" cx="10%" cy="0%" r="78%">
-            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0.05} />
-            <Stop offset="44%" stopColor="#767983" stopOpacity={0.018} />
-            <Stop offset="100%" stopColor="#070707" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="sideReflection" cx="100%" cy="38%" r="68%">
-            <Stop offset="0%" stopColor="#777B86" stopOpacity={0.03} />
-            <Stop offset="100%" stopColor="#070707" stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
-        <Rect
-          x="0"
-          y="0"
-          width="100%"
-          height="100%"
-          fill={ZAYMAX_DESIGN.colors.background}
-        />
-        <Rect
-          x="0"
-          y="0"
-          width="100%"
-          height="100%"
-          fill="url(#topReflection)"
-        />
-        <Rect
-          x="0"
-          y="0"
-          width="100%"
-          height="100%"
-          fill="url(#sideReflection)"
-        />
-      </Svg>
+      {!highContrast && (
+        <Svg width="100%" height="100%" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop
+                offset="0%"
+                stopColor={ZAYMAX_DESIGN.colors.backgroundTop}
+              />
+              <Stop
+                offset="48%"
+                stopColor={ZAYMAX_DESIGN.colors.backgroundMiddle}
+              />
+              <Stop offset="100%" stopColor={ZAYMAX_DESIGN.colors.background} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
+        </Svg>
+      )}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    overflow: "hidden",
+    backgroundColor: ZAYMAX_DESIGN.colors.background,
+  },
+});

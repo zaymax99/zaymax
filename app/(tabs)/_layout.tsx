@@ -1,31 +1,41 @@
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { Tabs } from "expo-router";
-import type { ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import {
+  I18nManager,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { GoldAccent } from "@/components/gold-accent";
 import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
+import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useColors } from "@/hooks/use-colors";
 import { useKeyboardState } from "@/hooks/use-keyboard-state";
 import { hapticSelection } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
 import { useGlassPreferences } from "@/lib/glass-preferences";
-import { getTabBarLayout, TAB_BAR_METRICS } from "@/lib/tab-bar-layout";
+import {
+  getTabBarLayout,
+  getTabSelectionLayout,
+  TAB_BAR_METRICS,
+} from "@/lib/tab-bar-layout";
 
 const TAB_ICONS: Record<string, ComponentProps<typeof IconSymbol>["name"]> = {
   index: "house.fill",
   reminders: "pencil",
-  steps: "shoeprints.fill",
 };
 
 function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
@@ -37,15 +47,71 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const layout = getTabBarLayout({
     screenWidth,
     bottomInset: Platform.OS === "web" ? 0 : insets.bottom,
+    leftInset: insets.left,
+    rightInset: insets.right,
     fontScale,
   });
+  const selection = getTabSelectionLayout({
+    barWidth: layout.width,
+    barHeight: layout.height,
+    routeCount: state.routes.length,
+    selectedIndex: state.index,
+    isRTL: I18nManager.isRTL,
+  });
+  const selectionX = useSharedValue(selection.translateX);
+  const previousSlotWidth = useRef(selection.width);
+  const selectionStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: selectionX.value }],
+  }));
+
+  useEffect(() => {
+    // Reflow immediately on rotation; only tab selection itself should glide.
+    const resized = previousSlotWidth.current !== selection.width;
+    previousSlotWidth.current = selection.width;
+    cancelAnimation(selectionX);
+    selectionX.value =
+      reduceMotion || resized
+        ? selection.translateX
+        : withTiming(selection.translateX, {
+            duration: ZAYMAX_DESIGN.motion.standard,
+            easing: Easing.out(Easing.cubic),
+          });
+  }, [reduceMotion, selection.translateX, selection.width, selectionX]);
+
+  useEffect(() => () => cancelAnimation(selectionX), [selectionX]);
 
   if (keyboardVisible) return null;
 
   return (
     <View style={[styles.barShell, layout]}>
       <LiquidGlassSurface radius={layout.height / 2} style={styles.barMaterial}>
-        <View style={styles.tabRow}>
+        <View style={styles.selectionLayer} pointerEvents="none">
+          <Animated.View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.selectionPill,
+              {
+                width: selection.width,
+                height: selection.height,
+                left: selection.left,
+                top: selection.top,
+              },
+              highContrast && {
+                borderColor: colors.foreground,
+                backgroundColor: "#3A3A3C",
+              },
+              selectionStyle,
+            ]}
+          />
+        </View>
+        <View
+          role="tablist"
+          style={[
+            styles.tabRow,
+            I18nManager.isRTL && { flexDirection: "row-reverse" },
+          ]}
+        >
           {state.routes.map((route, index) => {
             const { options } = descriptors[route.key];
             const focused = state.index === index;
@@ -58,10 +124,11 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
             const color = focused ? colors.foreground : colors.muted;
 
             return (
-              <Pressable
+              <MotionPressable
                 accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
                 accessibilityRole="tab"
                 accessibilityState={focused ? { selected: true } : {}}
+                aria-selected={focused}
                 testID={options.tabBarButtonTestID}
                 key={route.key}
                 onLongPress={() => {
@@ -82,26 +149,14 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                     navigation.navigate(route.name, route.params);
                   }
                 }}
-                style={({ pressed }) => [
-                  styles.tabButton,
-                  focused && styles.tabButtonFocused,
-                  focused &&
-                    highContrast && {
-                      borderColor: colors.foreground,
-                      backgroundColor: "#3A3A3C",
-                    },
-                  pressed && !reduceMotion && styles.tabButtonPressed,
-                ]}
+                style={styles.tabButton}
               >
                 <View style={styles.iconFrame}>
                   <IconSymbol
                     color={color}
                     name={TAB_ICONS[route.name] ?? "circle.fill"}
-                    size={16}
+                    size={17}
                   />
-                  {focused ? (
-                    <GoldAccent variant="dot" style={styles.activeAccent} />
-                  ) : null}
                 </View>
                 <Text
                   numberOfLines={1}
@@ -114,7 +169,7 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                 >
                   {label}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             );
           })}
         </View>
@@ -150,7 +205,6 @@ export default function TabLayout() {
         name="reminders"
         options={{ title: t("Tagebuch", "Journal") }}
       />
-      <Tabs.Screen name="steps" options={{ title: t("Schritte", "Steps") }} />
     </Tabs>
   );
 }
@@ -159,13 +213,38 @@ const styles = StyleSheet.create({
   barShell: {
     position: "absolute",
     backgroundColor: "transparent",
+    borderRadius: ZAYMAX_DESIGN.radius.round,
+    borderCurve: "continuous",
     ...ZAYMAX_DESIGN.shadow,
   },
   barMaterial: {
     flex: 1,
   },
+  selectionLayer: {
+    ...StyleSheet.absoluteFillObject,
+    ...Platform.select({
+      web: { writingDirection: "ltr" as const },
+      default: { direction: "ltr" as const },
+    }),
+  },
+  selectionPill: {
+    position: "absolute",
+    borderRadius: ZAYMAX_DESIGN.radius.round,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+  },
   tabRow: {
     ...StyleSheet.absoluteFillObject,
+    ...Platform.select({
+      web: { writingDirection: "ltr" as const },
+      default: { direction: "ltr" as const },
+    }),
     flexDirection: "row",
     padding: TAB_BAR_METRICS.rowPadding,
   },
@@ -176,17 +255,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: TAB_BAR_METRICS.contentGap,
     borderRadius: ZAYMAX_DESIGN.radius.round,
+    borderCurve: "continuous",
     paddingVertical: TAB_BAR_METRICS.buttonPadding,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "transparent",
-  },
-  tabButtonFocused: {
-    borderColor: ZAYMAX_DESIGN.colors.borderStrong,
-    backgroundColor: "rgba(255, 255, 255, 0.09)",
-  },
-  tabButtonPressed: {
-    opacity: 0.7,
-    transform: [{ scale: 0.97 }],
   },
   iconFrame: {
     width: 28,
@@ -194,20 +266,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  activeAccent: {
-    position: "absolute",
-    top: 1,
-    right: 0,
-  },
   tabLabel: {
     width: "100%",
     textAlign: "center",
-    fontSize: 10,
+    fontSize: 11,
     lineHeight: TAB_BAR_METRICS.labelLineHeight,
-    fontWeight: "700",
-    letterSpacing: 0.2,
+    fontWeight: "500",
+    letterSpacing: 0.1,
   },
   tabLabelFocused: {
-    fontWeight: "800",
+    fontWeight: "600",
   },
 });

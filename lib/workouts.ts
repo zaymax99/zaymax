@@ -1,6 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { AppLanguage } from "@/lib/i18n";
+import { createWorkoutDuplicate } from "./workout-duplication";
+import {
+  normalizeFeedbackSettings,
+  type FeedbackSettings,
+} from "./feedback-settings";
 
 export type Exercise = {
   id: string;
@@ -35,6 +40,10 @@ export type ActiveSession = {
   restRemaining: number;
   restEndsAt?: string;
 };
+export type ActiveSessionIdentity = Pick<
+  ActiveSession,
+  "workoutId" | "startedAt"
+>;
 export type WorkoutHistorySet = {
   setNumber: number;
   reps: number;
@@ -66,12 +75,67 @@ export type WorkoutHistoryEntry = {
   exercises: WorkoutHistoryExercise[];
 };
 export type WeightUnit = "kg" | "lbs";
-export type AppSettings = { restSeconds: number; weightUnit: WeightUnit };
+export type AppSettings = {
+  restSeconds: number;
+  weightUnit: WeightUnit;
+} & Partial<FeedbackSettings>;
 
 const STORAGE_KEY = "zaymax.workouts.builder.v1";
 const SESSION_KEY = "zaymax.active-session.v1";
 const SETTINGS_KEY = "zaymax.settings.v1";
 const HISTORY_KEY = "zaymax.workout-history.v1";
+
+let workoutDataGeneration = 0;
+let workoutDataTail: Promise<void> = Promise.resolve();
+
+export class WorkoutDataChangedError extends Error {
+  constructor() {
+    super("workout-data-replaced");
+    this.name = "WorkoutDataChangedError";
+  }
+}
+
+export class ActiveSessionChangedError extends Error {
+  constructor() {
+    super("active-workout-changed");
+    this.name = "ActiveSessionChangedError";
+  }
+}
+
+export function getWorkoutDataGeneration() {
+  return workoutDataGeneration;
+}
+
+/**
+ * Serializes a raw-storage snapshot/replacement with all workout writes.
+ * Do not call the queued workout writers from inside this exclusive callback.
+ * Replacement invalidates old screen snapshots even if the replacement fails.
+ */
+export function runWorkoutDataTask<T>(
+  task: () => Promise<T>,
+  { replaceData = false }: { replaceData?: boolean } = {},
+): Promise<T> {
+  const next = workoutDataTail.then(() => {
+    if (replaceData) workoutDataGeneration += 1;
+    return task();
+  });
+  workoutDataTail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function writeWorkoutData(
+  task: () => Promise<void>,
+  expectedGeneration: number,
+) {
+  return runWorkoutDataTask(async () => {
+    if (expectedGeneration !== workoutDataGeneration)
+      throw new WorkoutDataChangedError();
+    await task();
+  });
+}
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -102,6 +166,16 @@ function uniqueBy<T>(values: T[], keyFor: (value: T) => string) {
     seen.add(key);
     return true;
   });
+}
+
+function newestDateFirst(left: string, right: string) {
+  // Legacy/imported dates may use different time-zone offsets or precision.
+  // Keep unreadable records available, but never ahead of a known instant.
+  const leftTime = Date.parse(left);
+  const rightTime = Date.parse(right);
+  if (!Number.isFinite(leftTime)) return Number.isFinite(rightTime) ? 1 : 0;
+  if (!Number.isFinite(rightTime)) return -1;
+  return rightTime - leftTime;
 }
 
 export function repsForSet(
@@ -267,15 +341,21 @@ function normalizeActiveSetValue(value: unknown): ActiveSetValue | null {
   };
 }
 
-function normalizeSetValueRecord(value: unknown) {
+function normalizeSetValueRecord(
+  value: unknown,
+  retainedIndexes?: Map<string, number[]>,
+) {
   if (!isRecord(value)) return {};
   return Object.fromEntries(
     Object.entries(value).flatMap(([exerciseId, entries]) => {
       if (!Array.isArray(entries)) return [];
-      const normalized = entries.slice(0, 20).flatMap((entry) => {
+      const indexes: number[] = [];
+      const normalized = entries.slice(0, 20).flatMap((entry, index) => {
         const setValue = normalizeActiveSetValue(entry);
+        if (setValue) indexes.push(index);
         return setValue ? [setValue] : [];
       });
+      retainedIndexes?.set(exerciseId, indexes);
       return normalized.length ? [[exerciseId, normalized]] : [];
     }),
   ) as Record<string, ActiveSetValue[]>;
@@ -458,13 +538,185 @@ export async function loadWorkouts(): Promise<Workout[]> {
         return normalized ? [normalized] : [];
       }),
       (workout) => workout.id,
-    ).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    ).sort((a, b) => newestDateFirst(a.updatedAt, b.updatedAt));
   } catch {
     return [];
   }
 }
-export async function saveWorkouts(entries: Workout[]) {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+export async function saveWorkouts(
+  entries: Workout[],
+  expectedGeneration = getWorkoutDataGeneration(),
+) {
+  const serialized = JSON.stringify(entries);
+  await writeWorkoutData(
+    () => AsyncStorage.setItem(STORAGE_KEY, serialized),
+    expectedGeneration,
+  );
+}
+
+function parseStoredArray(raw: string | null): unknown[] {
+  if (raw === null) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error("invalid-workout-storage");
+  return parsed;
+}
+
+function workoutListForDisplay(stored: unknown[]): Workout[] {
+  return uniqueBy(
+    stored.flatMap((value) => {
+      const workout = normalizeWorkout(value);
+      return workout ? [workout] : [];
+    }),
+    (workout) => workout.id,
+  ).sort((left, right) => newestDateFirst(left.updatedAt, right.updatedAt));
+}
+
+function storedWorkoutIndex(stored: unknown[], id: string) {
+  const indexes = stored.flatMap((value, index) =>
+    isRecord(value) && value.id === id ? [index] : [],
+  );
+  if (indexes.length > 1) throw new Error("ambiguous-workout-id");
+  return indexes[0] ?? -1;
+}
+
+function assertWorkoutGeneration(expectedGeneration: number) {
+  if (expectedGeneration !== getWorkoutDataGeneration())
+    throw new WorkoutDataChangedError();
+}
+
+export function toggleWorkoutLock(
+  id: string,
+  expectedGeneration = getWorkoutDataGeneration(),
+): Promise<{ status: "updated"; workouts: Workout[] } | { status: "missing" }> {
+  return runWorkoutDataTask(async () => {
+    assertWorkoutGeneration(expectedGeneration);
+    const stored = parseStoredArray(await AsyncStorage.getItem(STORAGE_KEY));
+    const index = storedWorkoutIndex(stored, id);
+    if (index < 0) return { status: "missing" };
+    const source = stored[index] as UnknownRecord;
+    const next = {
+      ...source,
+      lockedAt: source.lockedAt ? undefined : new Date().toISOString(),
+    };
+    stored[index] = next;
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    return { status: "updated", workouts: workoutListForDisplay(stored) };
+  });
+}
+
+export function deleteWorkout(
+  id: string,
+  expectedGeneration = getWorkoutDataGeneration(),
+): Promise<
+  | { status: "deleted"; workouts: Workout[] }
+  | { status: "missing" | "active" | "locked" }
+> {
+  return runWorkoutDataTask(async () => {
+    assertWorkoutGeneration(expectedGeneration);
+    const stored = parseStoredArray(await AsyncStorage.getItem(STORAGE_KEY));
+    const index = storedWorkoutIndex(stored, id);
+    if (index < 0) return { status: "missing" };
+    // Read the identity directly: a recoverable session with damaged values
+    // must still protect its template from deletion.
+    const sessionRaw = await AsyncStorage.getItem(SESSION_KEY);
+    const active: unknown = sessionRaw === null ? null : JSON.parse(sessionRaw);
+    if (isRecord(active) && active.workoutId === id)
+      return { status: "active" };
+    if ((stored[index] as UnknownRecord).lockedAt) return { status: "locked" };
+    stored.splice(index, 1);
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    return { status: "deleted", workouts: workoutListForDisplay(stored) };
+  });
+}
+
+/** Updates only the edited template against the latest queued raw snapshot. */
+export function upsertWorkout(
+  workout: Workout,
+  {
+    mustExist = false,
+    expectedGeneration = getWorkoutDataGeneration(),
+  }: { mustExist?: boolean; expectedGeneration?: number } = {},
+): Promise<
+  | { status: "saved"; workouts: Workout[] }
+  | { status: "missing" | "active" | "locked" }
+> {
+  // Capture the call-time draft, just as the other queued writers do.
+  const draft: Workout = JSON.parse(JSON.stringify(workout));
+  return runWorkoutDataTask(async () => {
+    assertWorkoutGeneration(expectedGeneration);
+    const stored = parseStoredArray(await AsyncStorage.getItem(STORAGE_KEY));
+    const index = storedWorkoutIndex(stored, draft.id);
+    if (mustExist && index < 0) return { status: "missing" };
+    if (!mustExist && index >= 0) throw new Error("duplicate-workout-id");
+    if (index >= 0) {
+      const sessionRaw = await AsyncStorage.getItem(SESSION_KEY);
+      const active: unknown =
+        sessionRaw === null ? null : JSON.parse(sessionRaw);
+      if (isRecord(active) && active.workoutId === draft.id)
+        return { status: "active" };
+      const original = stored[index] as UnknownRecord;
+      if (original.lockedAt) return { status: "locked" };
+      stored[index] = {
+        ...original,
+        ...draft,
+        createdAt: original.createdAt ?? draft.createdAt,
+        completedAt: draft.completedAt ?? original.completedAt,
+        lockedAt: original.lockedAt,
+      };
+    } else {
+      stored.unshift(draft);
+    }
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    return { status: "saved", workouts: workoutListForDisplay(stored) };
+  });
+}
+
+/** Read/copy/write is one ordered operation, never a stale Home snapshot. */
+export function duplicateWorkout(
+  workoutId: string,
+  language: AppLanguage,
+  expectedGeneration = getWorkoutDataGeneration(),
+): Promise<{ copy: Workout; workouts: Workout[] }> {
+  return runWorkoutDataTask(async () => {
+    if (expectedGeneration !== getWorkoutDataGeneration())
+      throw new WorkoutDataChangedError();
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (raw === null) throw new Error("workout-not-found");
+    const stored: unknown = JSON.parse(raw);
+    if (!Array.isArray(stored)) throw new Error("invalid-workout-storage");
+    const matches = stored.filter(
+      (workout) => isRecord(workout) && workout.id === workoutId,
+    );
+    if (!matches.length) throw new Error("workout-not-found");
+    if (matches.length !== 1) throw new Error("ambiguous-workout-id");
+    const source = normalizeWorkout(matches[0]);
+    if (!source) throw new Error("invalid-workout-template");
+    // Reserve even IDs/titles from currently unreadable legacy records. They
+    // remain stored, so a new copy must not collide with one of those records.
+    const identities = stored.filter(isRecord).map((workout) => ({
+      id: typeof workout.id === "string" ? workout.id : undefined,
+      title: typeof workout.title === "string" ? workout.title : undefined,
+      exercises: Array.isArray(workout.exercises)
+        ? workout.exercises.filter(isRecord).map((exercise) => ({
+            id: typeof exercise.id === "string" ? exercise.id : undefined,
+          }))
+        : [],
+    }));
+    const copy = createWorkoutDuplicate(source, identities, language, uid);
+    // Normalization is for the new copy/UI only. Never migrate, clamp, filter
+    // or strip unknown fields from existing originals as a copying side effect.
+    const updated = [copy, ...stored];
+    const workouts = uniqueBy(
+      stored.flatMap((workout) => {
+        const normalized = normalizeWorkout(workout);
+        return normalized ? [normalized] : [];
+      }),
+      (workout) => workout.id,
+    ).sort((a, b) => newestDateFirst(a.updatedAt, b.updatedAt));
+    // A single-key write cannot leave history/session changes half-applied.
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    return { copy, workouts: [copy, ...workouts] };
+  });
 }
 export async function loadActiveSession(): Promise<ActiveSession | null> {
   const raw = await AsyncStorage.getItem(SESSION_KEY);
@@ -479,6 +731,32 @@ export async function loadActiveSession(): Promise<ActiveSession | null> {
     ) {
       return null;
     }
+    const retainedIndexes = new Map<string, number[]>();
+    const setValues = normalizeSetValueRecord(
+      parsed.setValues,
+      retainedIndexes,
+    );
+    const completedSets = normalizeCompletedSetRecord(parsed.completedSets);
+    const baselineSetValues = normalizeSetValueRecord(parsed.baselineSetValues);
+    for (const [exerciseId, indexes] of retainedIndexes) {
+      // Removing a damaged value must remove its own check and baseline too,
+      // otherwise a later, unfinished set can become completed on resume.
+      const checks = completedSets[exerciseId] ?? [];
+      completedSets[exerciseId] = indexes.map(
+        (index) => checks[index] === true,
+      );
+      const baselines = isRecord(parsed.baselineSetValues)
+        ? parsed.baselineSetValues[exerciseId]
+        : undefined;
+      if (Array.isArray(baselines) && baselines.length > 0) {
+        baselineSetValues[exerciseId] = indexes.map(
+          (index, targetIndex) =>
+            normalizeActiveSetValue(baselines[index]) ?? {
+              ...setValues[exerciseId][targetIndex],
+            },
+        );
+      }
+    }
     return {
       workoutId: parsed.workoutId,
       startedAt: parsed.startedAt,
@@ -490,9 +768,9 @@ export async function loadActiveSession(): Promise<ActiveSession | null> {
         ),
       ),
       skippedExercises: normalizeSkippedExerciseRecord(parsed.skippedExercises),
-      completedSets: normalizeCompletedSetRecord(parsed.completedSets),
-      setValues: normalizeSetValueRecord(parsed.setValues),
-      baselineSetValues: normalizeSetValueRecord(parsed.baselineSetValues),
+      completedSets,
+      setValues,
+      baselineSetValues,
       restSeconds: Math.max(
         15,
         Math.min(600, Math.round(finiteNumber(parsed.restSeconds, 90))),
@@ -507,11 +785,57 @@ export async function loadActiveSession(): Promise<ActiveSession | null> {
     return null;
   }
 }
-export async function saveActiveSession(session: ActiveSession) {
-  await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(session));
+function isSameSession(
+  current: ActiveSessionIdentity | null,
+  expected: ActiveSessionIdentity | null,
+) {
+  return current === null || expected === null
+    ? current === expected
+    : current.workoutId === expected.workoutId &&
+        current.startedAt === expected.startedAt;
 }
-export async function clearActiveSession() {
-  await AsyncStorage.removeItem(SESSION_KEY);
+
+/** Claim the exact snapshot used to prepare a new or recovered session. */
+export async function initializeActiveSession(
+  session: ActiveSession,
+  previous: ActiveSessionIdentity | null,
+  expectedGeneration = getWorkoutDataGeneration(),
+) {
+  const serialized = JSON.stringify(session);
+  const expected = previous ? { ...previous } : null;
+  await writeWorkoutData(async () => {
+    if (!isSameSession(await loadActiveSession(), expected))
+      throw new ActiveSessionChangedError();
+    await AsyncStorage.setItem(SESSION_KEY, serialized);
+  }, expectedGeneration);
+}
+
+/** An older screen must never recreate a finished session or replace a new one. */
+export async function saveActiveSession(
+  session: ActiveSession,
+  expectedGeneration = getWorkoutDataGeneration(),
+) {
+  const serialized = JSON.stringify(session);
+  const expected = {
+    workoutId: session.workoutId,
+    startedAt: session.startedAt,
+  };
+  await writeWorkoutData(async () => {
+    if (!isSameSession(await loadActiveSession(), expected))
+      throw new ActiveSessionChangedError();
+    await AsyncStorage.setItem(SESSION_KEY, serialized);
+  }, expectedGeneration);
+}
+export async function clearActiveSession(
+  session: ActiveSessionIdentity,
+  expectedGeneration = getWorkoutDataGeneration(),
+) {
+  const expected = { ...session };
+  await writeWorkoutData(async () => {
+    if (!isSameSession(await loadActiveSession(), expected))
+      throw new ActiveSessionChangedError();
+    await AsyncStorage.removeItem(SESSION_KEY);
+  }, expectedGeneration);
 }
 export async function loadWorkoutHistory(): Promise<WorkoutHistoryEntry[]> {
   const raw = await AsyncStorage.getItem(HISTORY_KEY);
@@ -525,32 +849,105 @@ export async function loadWorkoutHistory(): Promise<WorkoutHistoryEntry[]> {
         return normalized ? [normalized] : [];
       }),
       (entry) => entry.id,
-    ).sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+    ).sort((a, b) => newestDateFirst(a.completedAt, b.completedAt));
   } catch {
     return [];
   }
 }
-export async function saveWorkoutHistory(entries: WorkoutHistoryEntry[]) {
-  await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(entries));
+export async function saveWorkoutHistory(
+  entries: WorkoutHistoryEntry[],
+  expectedGeneration = getWorkoutDataGeneration(),
+) {
+  const serialized = JSON.stringify(entries);
+  await writeWorkoutData(
+    () => AsyncStorage.setItem(HISTORY_KEY, serialized),
+    expectedGeneration,
+  );
 }
 
 export async function finalizeWorkoutStorage(
   workouts: Workout[],
   history: WorkoutHistoryEntry[],
+  expectedGeneration = getWorkoutDataGeneration(),
 ) {
-  const keys = [STORAGE_KEY, HISTORY_KEY, SESSION_KEY];
-  const previousEntries = await AsyncStorage.multiGet(keys);
+  const updatedEntries: [string, string][] = [
+    [STORAGE_KEY, JSON.stringify(workouts)],
+    [HISTORY_KEY, JSON.stringify(history)],
+  ];
+  return writeWorkoutData(async () => {
+    const keys = [STORAGE_KEY, HISTORY_KEY, SESSION_KEY];
+    const previousEntries = await AsyncStorage.multiGet(keys);
+    await persistWorkoutCompletion(updatedEntries, previousEntries);
+  }, expectedGeneration);
+}
 
-  try {
-    await AsyncStorage.multiSet([
-      [STORAGE_KEY, JSON.stringify(workouts)],
-      [HISTORY_KEY, JSON.stringify(history)],
+/** Commit one completed session without replacing unrelated, newer templates. */
+export function finalizeCompletedWorkout(
+  workout: Workout,
+  entry: WorkoutHistoryEntry,
+  expectedGeneration = getWorkoutDataGeneration(),
+) {
+  const capturedWorkout: Workout = JSON.parse(JSON.stringify(workout));
+  const capturedEntry: WorkoutHistoryEntry = JSON.parse(JSON.stringify(entry));
+  return writeWorkoutData(async () => {
+    const previous = await AsyncStorage.multiGet([
+      STORAGE_KEY,
+      HISTORY_KEY,
+      SESSION_KEY,
     ]);
+    const snapshot = new Map(previous);
+    const stored = parseStoredArray(snapshot.get(STORAGE_KEY) ?? null);
+    const history = parseStoredArray(snapshot.get(HISTORY_KEY) ?? null);
+    const sessionRaw = snapshot.get(SESSION_KEY);
+    const active: unknown = sessionRaw ? JSON.parse(sessionRaw) : null;
+    if (
+      !isRecord(active) ||
+      active.workoutId !== capturedEntry.workoutId ||
+      active.startedAt !== capturedEntry.startedAt ||
+      capturedWorkout.id !== capturedEntry.workoutId
+    )
+      throw new ActiveSessionChangedError();
+    const index = storedWorkoutIndex(stored, capturedWorkout.id);
+    if (index < 0) throw new Error("workout-not-found");
+    if (
+      history.some(
+        (value) =>
+          isRecord(value) &&
+          (value.id === capturedEntry.id ||
+            (value.workoutId === capturedEntry.workoutId &&
+              value.startedAt === capturedEntry.startedAt)),
+      )
+    )
+      throw new Error("workout-already-completed");
+    const original = stored[index] as UnknownRecord;
+    stored[index] = {
+      ...original,
+      ...capturedWorkout,
+      createdAt: original.createdAt ?? capturedWorkout.createdAt,
+      // Protection can be changed from Home while this session is open.
+      lockedAt: original.lockedAt,
+    };
+    await persistWorkoutCompletion(
+      [
+        [STORAGE_KEY, JSON.stringify(stored)],
+        [HISTORY_KEY, JSON.stringify([capturedEntry, ...history])],
+      ],
+      previous,
+    );
+  }, expectedGeneration);
+}
+
+async function persistWorkoutCompletion(
+  updatedEntries: [string, string][],
+  previousEntries: readonly (readonly [string, string | null])[],
+) {
+  try {
+    await AsyncStorage.multiSet(updatedEntries);
     await AsyncStorage.removeItem(SESSION_KEY);
   } catch (error) {
     try {
-      const rollbackEntries = previousEntries.filter(
-        (entry): entry is [string, string] => entry[1] !== null,
+      const rollbackEntries = previousEntries.flatMap(([key, value]) =>
+        value === null ? [] : [[key, value] as [string, string]],
       );
       if (rollbackEntries.length) await AsyncStorage.multiSet(rollbackEntries);
       const previouslyAbsentKeys = previousEntries
@@ -567,7 +964,12 @@ export async function finalizeWorkoutStorage(
 
 export async function loadSettings(): Promise<AppSettings> {
   const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-  if (!raw) return { restSeconds: 90, weightUnit: "kg" };
+  if (!raw)
+    return {
+      restSeconds: 90,
+      weightUnit: "kg",
+      ...normalizeFeedbackSettings(),
+    };
   try {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
@@ -576,9 +978,14 @@ export async function loadSettings(): Promise<AppSettings> {
         Math.max(15, Number(parsed.restSeconds) || 90),
       ),
       weightUnit: parsed.weightUnit === "lbs" ? "lbs" : "kg",
+      ...normalizeFeedbackSettings(parsed),
     };
   } catch {
-    return { restSeconds: 90, weightUnit: "kg" };
+    return {
+      restSeconds: 90,
+      weightUnit: "kg",
+      ...normalizeFeedbackSettings(),
+    };
   }
 }
 export async function saveSettings(settings: AppSettings) {

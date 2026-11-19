@@ -1,0 +1,19 @@
+{
+  "submittedAt": "2026-09-28T23:51:16.639Z",
+  "submittedAtLocal": "2026-09-29 01:51:16 Europe/Berlin",
+  "appId": "6802030763",
+  "appStoreVersionId": "c4e05696-3448-40fd-a460-adddffcd50cc",
+  "version": "1.0.3",
+  "build": "33",
+  "buildId": "1dde1f31-a8b4-4eef-9fc6-72fdbf38b77e",
+  "reviewSubmissionId": "576b0e65-a56e-4a05-8846-fc05c7192ffb",
+  "submissionState": "WAITING_FOR_REVIEW",
+  "versionState": "WAITING_FOR_REVIEW",
+  "releaseType": "AFTER_APPROVAL",
+  "automaticReleaseExplicitlyAuthorized": true,
+  "readBackVerified": true,
+  "metadataAndScreenshotsVerifiedBeforeSubmit": true,
+  "existingReviewAttachmentPreserved": true,
+  "reviewAttachmentId": "a4152495-285d-42b2-b498-1cfa9c27b786",
+  "publishedAtVerification": false
+}
