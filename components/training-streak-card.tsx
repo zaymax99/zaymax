@@ -310,3 +310,112 @@ export function TrainingStreakCard({
     </View>
   );
 }
+
+/** Credited training days in the current Monday–Sunday week. */
+export function creditedThisWeek(streak: TrainingStreak, now = new Date()) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  return streak.creditedDates.filter((date) => {
+    const day = new Date(`${date}T12:00:00`);
+    return day >= start && day < end;
+  }).length;
+}
+
+/**
+ * Two quiet stat tiles for the Fokus home screen: progress this week and the
+ * current streak. Tapping the week tile opens the training-day planner.
+ */
+export function TrainingStreakTiles({
+  streak,
+  onChooseDays,
+}: {
+  streak: TrainingStreak;
+  onChooseDays?: () => void;
+}) {
+  const colors = useColors("dark");
+  const { t } = useLanguage();
+  const planned = streak.plannedDays.length;
+  const done = creditedThisWeek(streak);
+  const tile = {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 76,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: ZAYMAX_DESIGN.radius.nested,
+    borderCurve: "continuous" as const,
+    backgroundColor: ZAYMAX_DESIGN.colors.surface,
+    justifyContent: "center" as const,
+  };
+  const value = {
+    color: colors.foreground,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: "600" as const,
+    fontVariant: ["tabular-nums" as const],
+  };
+  const label = { ...ZAYMAX_DESIGN.typography.caption, color: colors.muted };
+  return (
+    <View
+      testID="training-streak-tiles"
+      style={{ flexDirection: "row", gap: 8 }}
+    >
+      <MotionPressable
+        testID="training-streak-week-tile"
+        accessibilityRole="button"
+        accessibilityLabel={
+          planned
+            ? t(
+                `${done} von ${planned} Trainingstagen diese Woche`,
+                `${done} of ${planned} training days this week`,
+                `${done} z ${planned} dni treningowych w tym tygodniu`,
+              )
+            : t(
+                "Trainingstage wählen",
+                "Choose training days",
+                "Wybierz dni treningowe",
+              )
+        }
+        disabled={!onChooseDays}
+        onPress={onChooseDays}
+        style={({ pressed }) => [tile, { opacity: pressed ? 0.7 : 1 }]}
+      >
+        <Text style={value}>{planned ? `${done}/${planned}` : "–"}</Text>
+        <Text style={label} numberOfLines={1}>
+          {planned
+            ? t("Diese Woche", "This week", "Ten tydzień")
+            : t("Tage wählen", "Choose days", "Wybierz dni")}
+        </Text>
+      </MotionPressable>
+      <View
+        testID="training-streak-current-tile"
+        accessible
+        accessibilityLabel={t(
+          `Serie ${streak.current}, Rekord ${streak.best}`,
+          `Streak ${streak.current}, best ${streak.best}`,
+          `Seria ${streak.current}, rekord ${streak.best}`,
+        )}
+        style={tile}
+      >
+        <Text
+          style={{
+            ...value,
+            color:
+              streak.today === "completed"
+                ? ZAYMAX_DESIGN.colors.accent
+                : colors.foreground,
+          }}
+        >
+          {streak.current}
+        </Text>
+        <Text style={label} numberOfLines={1}>
+          {t("Serie", "Streak", "Seria")} · {t("Rekord", "Best", "Rekord")}{" "}
+          {streak.best}
+        </Text>
+      </View>
+    </View>
+  );
+}

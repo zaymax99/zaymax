@@ -85,7 +85,8 @@ describe("cross-platform icon coverage", () => {
         }
       });
     }
-    expect(count).toBeGreaterThan(50);
+    // The Fokus redesign uses fewer icons; still guard a broad sample.
+    expect(count).toBeGreaterThan(40);
     expect(missing).toEqual([]);
   });
 });

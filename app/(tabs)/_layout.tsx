@@ -14,6 +14,7 @@ import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,6 +22,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
 import { MotionPressable } from "@/components/motion-pressable";
+import { usePop } from "@/components/motion-presets";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useColors } from "@/hooks/use-colors";
 import { useKeyboardState } from "@/hooks/use-keyboard-state";
@@ -72,10 +74,7 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
     selectionX.value =
       reduceMotion || resized
         ? selection.translateX
-        : withTiming(selection.translateX, {
-            duration: ZAYMAX_DESIGN.motion.standard,
-            easing: Easing.out(Easing.cubic),
-          });
+        : withSpring(selection.translateX, ZAYMAX_DESIGN.motion.spring);
   }, [reduceMotion, selection.translateX, selection.width, selectionX]);
 
   useEffect(() => () => cancelAnimation(selectionX), [selectionX]);
@@ -121,7 +120,9 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                 : typeof options.title === "string"
                   ? options.title
                   : route.name;
-            const color = focused ? colors.foreground : colors.muted;
+            const color = focused
+              ? ZAYMAX_DESIGN.colors.accent
+              : colors.muted;
 
             return (
               <MotionPressable
@@ -151,13 +152,12 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                 }}
                 style={styles.tabButton}
               >
-                <View style={styles.iconFrame}>
-                  <IconSymbol
-                    color={color}
-                    name={TAB_ICONS[route.name] ?? "circle.fill"}
-                    size={17}
-                  />
-                </View>
+                <TabIcon
+                  focused={focused}
+                  reduceMotion={reduceMotion}
+                  color={color}
+                  name={TAB_ICONS[route.name] ?? "circle.fill"}
+                />
                 <Text
                   numberOfLines={1}
                   maxFontSizeMultiplier={TAB_BAR_METRICS.maxFontScale}
@@ -175,6 +175,26 @@ function ZaymaxTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
         </View>
       </LiquidGlassSurface>
     </View>
+  );
+}
+
+/** The selected tab's icon gives one small pulse as the pill arrives. */
+function TabIcon({
+  focused,
+  reduceMotion,
+  color,
+  name,
+}: {
+  focused: boolean;
+  reduceMotion: boolean;
+  color: string;
+  name: ComponentProps<typeof IconSymbol>["name"];
+}) {
+  const pop = usePop(focused, !reduceMotion);
+  return (
+    <Animated.View style={[styles.iconFrame, pop]}>
+      <IconSymbol color={color} name={name} size={17} />
+    </Animated.View>
   );
 }
 
@@ -231,13 +251,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     borderRadius: ZAYMAX_DESIGN.radius.round,
     borderCurve: "continuous",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.07)",
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
+    backgroundColor: ZAYMAX_DESIGN.colors.accentSoft,
   },
   tabRow: {
     ...StyleSheet.absoluteFillObject,

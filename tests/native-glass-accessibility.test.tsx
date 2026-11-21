@@ -7,6 +7,7 @@ import {
   GlassControlGroup,
   LiquidGlassSurface,
 } from "../components/liquid-glass-surface";
+import { ZAYMAX_DESIGN } from "../constants/zaymax-design";
 
 type Props = Record<string, unknown> & { children?: React.ReactNode };
 const runtime = vi.hoisted(() => ({
@@ -115,7 +116,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("native smoked-glass accessibility", () => {
+describe("native glass and flat surface accessibility", () => {
   it("groups adjacent native controls without adding a second glass surface", () => {
     renderToStaticMarkup(
       React.createElement(GlassControlGroup, { testID: "toolbar" }, "Controls"),
@@ -150,25 +151,24 @@ describe("native smoked-glass accessibility", () => {
     expect(html).toContain("Controls");
   });
 
-  it("reserves the more visible reflection for raised cards and floating controls", () => {
+  it("renders content cards as flat opaque fills with a raised-card step", () => {
     renderToStaticMarkup(React.createElement(GlassMaterial));
     renderToStaticMarkup(React.createElement(GlassMaterial, { raised: true }));
-    const reflections = named("GlassReflection");
-    const flat = Number(reflections[0].props.opacity);
-    const raised = Number(reflections[1].props.opacity);
-    expect(flat).toBeGreaterThan(0);
-    expect(flat).toBeLessThanOrEqual(0.016);
-    expect(flat).toBeLessThan(raised);
-    expect(raised).toBeLessThanOrEqual(0.03);
-    expect(Number(reflections[0].props.height)).toBeLessThan(
-      Number(reflections[1].props.height),
-    );
-    expect(Number(reflections[1].props.height)).toBeLessThanOrEqual(80);
+    expect(named("GlassReflection")).toHaveLength(0);
+    expect(named("BlurView")).toHaveLength(0);
+    const fills = named("View").map((node) => flatten(node.props.style));
+    expect(fills).toHaveLength(2);
+    expect(fills[0].backgroundColor).toBe(ZAYMAX_DESIGN.colors.surface);
+    expect(fills[1].backgroundColor).toBe(ZAYMAX_DESIGN.colors.surfaceRaised);
+    for (const fill of fills)
+      expect(String(fill.backgroundColor)).toMatch(/^#[\da-f]{6}$/i);
+    for (const node of named("View"))
+      expect(node.props.pointerEvents).toBe("none");
   });
-  it("keeps content cards on dark blur and control surfaces on Apple's dark regular glass", () => {
+  it("keeps content cards flat and control surfaces on Apple's dark regular glass", () => {
     renderBoth();
-    expect(named("BlurView")).toHaveLength(1);
-    expect(named("BlurView")[0].props.tint).toBe("systemUltraThinMaterialDark");
+    expect(named("BlurView")).toHaveLength(0);
+    expect(named("GlassReflection")).toHaveLength(0);
     expect(named("NativeGlassView")).toHaveLength(1);
     expect(named("NativeGlassView")[0].props).toMatchObject({
       glassEffectStyle: "regular",
@@ -211,16 +211,41 @@ describe("native smoked-glass accessibility", () => {
     expect(named("NativeGlassView")[0].props.isInteractive).toBe(false);
   });
 
-  it("falls back to a dark blurred control when the native glass view is unavailable", () => {
+  it("falls back to frosted glass when the native glass view is unavailable", () => {
     runtime.nativeAvailable = false;
-    renderBoth();
+    const html = renderToStaticMarkup(
+      React.createElement(
+        LiquidGlassSurface,
+        { isInteractive: true },
+        "Readable content",
+      ),
+    );
+    expect(html).toContain("Readable content");
     expect(named("NativeGlassView")).toHaveLength(0);
-    expect(named("BlurView")).toHaveLength(2);
-    expect(named("BlurView")[1].props.tint).toBe("systemMaterialDark");
+    // Older iOS, Android and web get a frosted material for floating controls.
+    expect(named("BlurView")).toHaveLength(1);
+    expect(named("GlassReflection")).toHaveLength(0);
     const fallback = named("View").find(
       (node) => node.props.importantForAccessibility === "no-hide-descendants",
     );
     expect(fallback?.props.pointerEvents).toBe("none");
     expect(fallback?.props.accessibilityElementsHidden).toBe(true);
+    expect(flatten(fallback?.props.style).backgroundColor).toBe("transparent");
+    expect(flatten(fallback?.props.style).borderColor).toBe(
+      ZAYMAX_DESIGN.colors.border,
+    );
+  });
+
+  it("keeps the control fallback opaque when Reduce Transparency is on", () => {
+    runtime.nativeAvailable = false;
+    runtime.preferences.reduceTransparency = true;
+    renderToStaticMarkup(
+      React.createElement(LiquidGlassSurface, null, "Readable content"),
+    );
+    expect(named("BlurView")).toHaveLength(0);
+    const fallback = named("View").find(
+      (node) => node.props.importantForAccessibility === "no-hide-descendants",
+    );
+    expect(flatten(fallback?.props.style).backgroundColor).toBe("#222225");
   });
 });

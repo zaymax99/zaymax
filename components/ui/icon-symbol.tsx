@@ -54,6 +54,8 @@ const MAPPING = {
   "doc.on.doc": "content-copy",
   "square.grid.2x2": "grid-view",
   xmark: "close",
+  ellipsis: "more-horiz",
+  "chart.bar.fill": "bar-chart",
 } as const satisfies Partial<IconMapping>;
 
 export function IconSymbol({

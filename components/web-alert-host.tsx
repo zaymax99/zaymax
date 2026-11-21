@@ -152,7 +152,7 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0 },
   content: { padding: 22 },
   title: {
-    color: ZAYMAX_DESIGN.colors.action,
+    color: "#F2F3F4",
     fontSize: 21,
     lineHeight: 28,
     fontWeight: "700",
@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
     borderColor: "#6A363A",
   },
   buttonText: {
-    color: ZAYMAX_DESIGN.colors.action,
+    color: "#F2F3F4",
     fontSize: 15,
     lineHeight: 21,
     fontWeight: "600",

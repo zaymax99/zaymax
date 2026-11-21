@@ -51,8 +51,12 @@ describe("compact workout cards", () => {
     expect(home).toContain("workoutCardSummary(workout.exercises, language)");
     expect(home).not.toContain("exerciseSummary(");
     expect(home).toContain('testID="home-training-card"');
-    expect(home).toContain("minHeight: 50");
+    expect(home).toContain('testID="home-plan-list"');
+    // Primary focus action, compact plan rows and 44pt inline row actions.
+    expect(home).toContain("minHeight: 54");
+    expect(home).toContain("minHeight: 64");
     expect(home).toContain("minHeight: 44");
+    expect(home).toContain("onPress={onToggleExpanded}");
     expect(home).toContain("onPress={onEdit}");
     expect(home).toContain("onPress={onStart}");
     expect(home).toContain("onPress={onToggleLock}");

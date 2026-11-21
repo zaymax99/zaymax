@@ -2,7 +2,10 @@ import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 
-import { TrainingStreakCard } from "@/components/training-streak-card";
+import {
+  TrainingStreakCard,
+  TrainingStreakTiles,
+} from "@/components/training-streak-card";
 import { getJournalGeneration } from "@/lib/journal-tasks";
 import {
   getWorkoutDataGeneration,
@@ -19,8 +22,10 @@ import {
 /** Refresh on focus, foreground, data replacement and local midnight. */
 export function TrainingStreak({
   chooseDays = true,
+  variant = "card",
 }: {
   chooseDays?: boolean;
+  variant?: "card" | "tiles";
 }) {
   const router = useRouter();
   const [streak, setStreak] = useState<Streak | null>(null);
@@ -102,6 +107,17 @@ export function TrainingStreak({
     }, []),
   );
   if (!streak) return null;
+  if (variant === "tiles")
+    return (
+      <TrainingStreakTiles
+        streak={streak}
+        onChooseDays={
+          chooseDays
+            ? () => router.push("/(tabs)/reminders" as Href)
+            : undefined
+        }
+      />
+    );
   return (
     <TrainingStreakCard
       compact

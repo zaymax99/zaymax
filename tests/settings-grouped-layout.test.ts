@@ -62,7 +62,11 @@ describe("compact grouped settings", () => {
       (element) =>
         element.openingElement.tagName.getText(file) === "SettingsPanel",
     );
-    expect(panels).toHaveLength(4);
+    // Appearance (app icon), language, training, data, about.
+    expect(panels).toHaveLength(5);
+    const appearance = panels[0];
+    expect(attribute(appearance, "testID")).toContain("settings-appearance");
+    expect(appearance.getText(file)).toContain('<AppIconPicker variant="row" />');
     const training = panels.find((panel) =>
       attribute(panel, "testID")?.includes("settings-training-group"),
     );

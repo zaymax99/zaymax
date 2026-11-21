@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Modal,
   PixelRatio,
@@ -28,7 +35,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassMaterial } from "@/components/glass-material";
 import { Alert } from "@/lib/app-alert";
 import { GlassButton } from "@/components/glass-button";
+import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
+import { ScrollEdgeFade } from "@/components/scroll-edge-fade";
 import { MotionPressable } from "@/components/motion-pressable";
+import {
+  easeOut,
+  popIn,
+  slideIn,
+  softFadeIn,
+  usePop,
+  useValueTick,
+} from "@/components/motion-presets";
 import { GoldAccent } from "@/components/gold-accent";
 import { ScreenContainer } from "@/components/screen-container";
 import {
@@ -40,6 +57,19 @@ import { WorkoutRestDock } from "@/components/workout-rest-dock";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { TrainingStreak } from "@/components/training-streak";
+import {
+  useCountUp,
+  WorkoutFinishMark,
+} from "@/components/workout-finish-mark";
+import {
+  findWeightRecords,
+  type WeightRecord,
+} from "@/lib/personal-records";
+import {
+  formatSuggestedWeight,
+  suggestNextWeight,
+  suggestionChangesSets,
+} from "@/lib/weight-suggestion";
 import { normalizeFeedbackSettings } from "@/lib/feedback-settings";
 import { playAppSound } from "@/lib/app-sounds";
 import { feedbackForCompletedSet } from "@/lib/workout-feedback";
@@ -88,8 +118,16 @@ import {
   hapticWarning,
 } from "@/lib/haptics";
 import { useLanguage, usesDecimalComma } from "@/lib/i18n";
+import {
+  endWorkoutActivity,
+  startWorkoutActivity,
+  updateWorkoutActivity,
+} from "@/lib/workout-live-activity";
 import { useGlassPreferences } from "@/lib/glass-preferences";
-import { findLastPerformedSet } from "@/lib/workout-history";
+import {
+  findLastPerformedSet,
+  formatHistoryVolume,
+} from "@/lib/workout-history";
 import {
   calculateRunningWorkoutSeconds,
   calculateWorkoutDurationSeconds,
@@ -153,6 +191,8 @@ type CompletionSummary = {
   improvementCount: number;
   personalBestCount: number;
   effort: WorkoutEffort;
+  /** Heavier top sets than ever before (shown on the finish moment). */
+  personalRecords?: WeightRecord[];
 };
 
 function displayWeightGain(weightGainKg: number, unit: WeightUnit) {
@@ -170,6 +210,47 @@ function restSecondsRemaining(
   return Math.max(0, Math.min(600, Math.ceil((endMs - nowMs) / 1000)));
 }
 
+type FocusTarget = { exerciseId: string; setIndex: number };
+
+/**
+ * Next set that still needs doing, scanning forward from `from` (same
+ * exercise first, then the following exercises, wrapping around). Skipped
+ * exercises are ignored. `assumeChecked` treats one set as already done so the
+ * caller can advance before React applies the pending session update.
+ */
+function findOpenSet(
+  exercises: readonly { id: string }[],
+  current: ActiveSession,
+  from?: FocusTarget | null,
+  assumeChecked?: FocusTarget | null,
+): FocusTarget | null {
+  if (!exercises.length) return null;
+  const isDone = (exerciseId: string, setIndex: number) =>
+    (assumeChecked?.exerciseId === exerciseId &&
+      assumeChecked.setIndex === setIndex) ||
+    Boolean(current.completedSets[exerciseId]?.[setIndex]);
+  const start = from
+    ? Math.max(
+        0,
+        exercises.findIndex((exercise) => exercise.id === from.exerciseId),
+      )
+    : 0;
+  for (let step = 0; step <= exercises.length; step++) {
+    const exercise = exercises[(start + step) % exercises.length];
+    if (current.skippedExercises[exercise.id]) continue;
+    const count = current.setValues[exercise.id]?.length ?? 0;
+    // First pass over the starting exercise begins after `from`; the final
+    // wrap-around pass revisits its earlier sets.
+    const first = step === 0 && from ? from.setIndex : 0;
+    const last = step === exercises.length ? (from?.setIndex ?? 0) : count;
+    for (let setIndex = first; setIndex < Math.min(last, count); setIndex++) {
+      if (!isDone(exercise.id, setIndex))
+        return { exerciseId: exercise.id, setIndex };
+    }
+  }
+  return null;
+}
+
 export default function ActiveWorkoutScreen() {
   const { width: screenWidth, fontScale } = useWindowDimensions();
   const stackedNumberFields = screenWidth < 360 || fontScale > 1.15;
@@ -185,6 +266,11 @@ export default function ActiveWorkoutScreen() {
   const feedbackSettingsRef = useRef(feedbackSettings);
   const rewardedSets = useRef(new Set<string>());
   const previousSetCounts = useRef<Record<string, number>>({});
+  // Last real performance per exercise, for the progressive-overload hint.
+  const lastPerformanceSets = useRef<
+    Record<string, WorkoutHistoryEntry["exercises"][number]["sets"]>
+  >({});
+  const appliedSuggestions = useRef(new Set<string>());
   // Keep scroll geometry stable. While typing this also clears the dismiss button.
   const restDockClearance = feedbackSettings.restTimerEnabled
     ? restDockHeight + restDockBottom + 16
@@ -217,6 +303,10 @@ export default function ActiveWorkoutScreen() {
   const [completionSummary, setCompletionSummary] =
     useState<CompletionSummary | null>(null);
   const [improvement, setImprovement] = useState<Improvement | null>(null);
+  const [focus, setFocus] = useState<FocusTarget | null>(null);
+  // Which way the focus content slides in: forward (next set/exercise) or back.
+  const slideDirection = useRef<1 | -1>(1);
+  const lastFocusPosition = useRef<number | null>(null);
   const improvementTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const improvementSequence = useRef(0);
   const saveWarningShown = useRef(false);
@@ -377,6 +467,8 @@ export default function ActiveWorkoutScreen() {
           ),
         );
         previousSetCounts.current = {};
+        lastPerformanceSets.current = {};
+        appliedSuggestions.current = new Set();
         for (const exercise of found.exercises) {
           const previous = history
             .filter((entry) => entry.workoutId === found.id)
@@ -393,10 +485,12 @@ export default function ActiveWorkoutScreen() {
               return match && !match.skipped ? [match] : [];
             })
             .find((item) => item.sets.some((set) => set.reps > 0));
-          if (previous)
+          if (previous) {
             previousSetCounts.current[exercise.id] = previous.sets.filter(
               (set) => set.reps > 0,
             ).length;
+            lastPerformanceSets.current[exercise.id] = previous.sets;
+          }
         }
         sessionRef.current = initial;
         setWorkoutElapsedSeconds(
@@ -632,9 +726,125 @@ export default function ActiveWorkoutScreen() {
     totalSets === 0 ? 100 : Math.min(100, (completedCount / totalSets) * 100);
   const timerText = `${String(Math.floor(restDisplayRemaining / 60)).padStart(2, "0")}:${String(restDisplayRemaining % 60).padStart(2, "0")}`;
 
+  // The set shown in focus. An explicit choice wins while it stays valid;
+  // otherwise the first open set (or the first exercise) is shown.
+  const focused = useMemo<FocusTarget | null>(() => {
+    if (!workout || !session) return null;
+    const exercise = focus
+      ? workout.exercises.find((item) => item.id === focus.exerciseId)
+      : undefined;
+    if (focus && exercise) {
+      const count = session.setValues[exercise.id]?.length ?? 0;
+      return {
+        exerciseId: exercise.id,
+        setIndex: Math.max(0, Math.min(focus.setIndex, count - 1)),
+      };
+    }
+    return (
+      findOpenSet(workout.exercises, session) ??
+      (workout.exercises[0]
+        ? { exerciseId: workout.exercises[0].id, setIndex: 0 }
+        : null)
+    );
+  }, [focus, workout, session]);
+
+  // Lock screen / Dynamic Island: mirror the focused set and rest timer.
+  // Every call is best effort and a no-op on web, Android and old binaries.
+  const activityState = useMemo(() => {
+    if (!workout || !session || !focused) return null;
+    const index = workout.exercises.findIndex(
+      (item) => item.id === focused.exerciseId,
+    );
+    const exercise = workout.exercises[index];
+    if (!exercise) return null;
+    return {
+      exerciseName: exercise.name,
+      setNumber: focused.setIndex + 1,
+      setCount: Math.max(1, session.setValues[exercise.id]?.length ?? 1),
+      exerciseNumber: index + 1,
+      exerciseCount: workout.exercises.length,
+      restEndsAt: timerRunning ? session.restEndsAt : undefined,
+      restSeconds: session.restSeconds,
+      restPausedSeconds:
+        !timerRunning && session.restRemaining > 0
+          ? session.restRemaining
+          : undefined,
+    };
+  }, [workout, session, focused, timerRunning]);
+  const activityStateRef = useRef(activityState);
+  activityStateRef.current = activityState;
+  const activityWorkoutId = session?.workoutId;
+  const activityStartedAt = session?.startedAt;
+  const activityTitle = workout?.title;
+
+  useEffect(() => {
+    const state = activityStateRef.current;
+    if (!activityWorkoutId || !activityStartedAt || !activityTitle || !state)
+      return;
+    void startWorkoutActivity(
+      {
+        workoutId: activityWorkoutId,
+        startedAt: activityStartedAt,
+        workoutName: activityTitle,
+        labels: {
+          set: t("Satz", "Set", "Seria"),
+          rest: t("Pause", "Rest", "Przerwa"),
+          restDone: t("Pause vorbei", "Rest done", "Koniec przerwy"),
+          paused: t("pausiert", "paused", "wstrzymana"),
+        },
+      },
+      state,
+    );
+    // Start once per session; later changes go through the update below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activityWorkoutId, activityStartedAt, activityTitle]);
+
+  useEffect(() => {
+    if (
+      !activityWorkoutId ||
+      !activityStartedAt ||
+      !activityState ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
+    void updateWorkoutActivity(
+      { workoutId: activityWorkoutId, startedAt: activityStartedAt },
+      activityState,
+    );
+  }, [activityState, activityWorkoutId, activityStartedAt]);
+
+  function focusExerciseAt(index: number) {
+    const current = sessionRef.current;
+    const exercise = workout?.exercises[index];
+    if (!exercise || !current) return;
+    const count = current.setValues[exercise.id]?.length ?? 0;
+    const checks = current.completedSets[exercise.id] ?? [];
+    const open = Array.from({ length: count }, (_, i) => i).find(
+      (i) => !checks[i],
+    );
+    setFocus({ exerciseId: exercise.id, setIndex: open ?? 0 });
+  }
+
+  /** Toggle the focused set; completing one moves on to the next open set. */
+  function completeFocusedSet() {
+    const current = sessionRef.current;
+    if (!focused || !current || !workout) return;
+    if (finishingRef.current || abortingRef.current) return;
+    const wasChecked =
+      current.completedSets[focused.exerciseId]?.[focused.setIndex] ?? false;
+    toggleSet(focused.exerciseId, focused.setIndex);
+    if (wasChecked || current.skippedExercises[focused.exerciseId]) {
+      setFocus(focused);
+      return;
+    }
+    setFocus(findOpenSet(workout.exercises, current, focused, focused) ?? focused);
+  }
+
   useEffect(() => {
     progressFill.value = withTiming(progress, {
-      duration: ZAYMAX_DESIGN.motion.standard,
+      duration: ZAYMAX_DESIGN.motion.slow,
+      easing: easeOut(),
     });
   }, [progress, progressFill]);
 
@@ -743,6 +953,29 @@ export default function ActiveWorkoutScreen() {
       setIndex,
       Number(Math.max(0, displayed + delta).toFixed(2)),
     );
+  }
+
+  /** Puts the suggested weight on every still-open set of the exercise. */
+  function applyWeightSuggestion(exerciseId: string, weightKg: number) {
+    const current = sessionRef.current;
+    if (!current || current.skippedExercises[exerciseId]) return;
+    const safeWeightKg = Math.max(0, Math.min(5000, weightKg));
+    if (!(safeWeightKg > 0)) return;
+    updateSession((latest) => {
+      const values = latest.setValues[exerciseId] ?? [];
+      const checks = latest.completedSets[exerciseId] ?? [];
+      return {
+        ...latest,
+        setValues: {
+          ...latest.setValues,
+          [exerciseId]: values.map((value, setIndex) =>
+            checks[setIndex] ? value : { ...value, weightKg: safeWeightKg },
+          ),
+        },
+      };
+    });
+    appliedSuggestions.current.add(exerciseId);
+    hapticSelection();
   }
 
   function addSet(exerciseId: string) {
@@ -1051,6 +1284,7 @@ export default function ActiveWorkoutScreen() {
     try {
       await clearActiveSession(activeSession, expectedGeneration);
       void cancelRestTimerNotification();
+      void endWorkoutActivity();
       sessionRef.current = null;
       setSession(null);
       if (!canPresentResult()) {
@@ -1339,6 +1573,7 @@ export default function ActiveWorkoutScreen() {
         expectedGeneration,
       );
       void cancelRestTimerNotification();
+      void endWorkoutActivity();
       sessionRef.current = null;
       setTimerRunning(false);
       setRestDisplayRemaining(0);
@@ -1358,6 +1593,11 @@ export default function ActiveWorkoutScreen() {
         improvementCount,
         personalBestCount,
         effort,
+        personalRecords: findWeightRecords(
+          history,
+          historyExercises,
+          weightUnit,
+        ),
       });
       hapticSuccess();
       if (completedHistorySets.some((set) => set.reps > 0))
@@ -1527,6 +1767,94 @@ export default function ActiveWorkoutScreen() {
     );
   }
 
+  const exerciseCount = workout.exercises.length;
+  const focusExerciseIndex = focused
+    ? Math.max(
+        0,
+        workout.exercises.findIndex(
+          (exercise) => exercise.id === focused.exerciseId,
+        ),
+      )
+    : 0;
+  const focusExercise = workout.exercises[focusExerciseIndex];
+  const focusValues = focusExercise
+    ? (session.setValues[focusExercise.id] ?? [])
+    : [];
+  const focusChecks = focusExercise
+    ? (session.completedSets[focusExercise.id] ?? [])
+    : [];
+  const focusSkipped = focusExercise
+    ? Boolean(session.skippedExercises[focusExercise.id])
+    : false;
+  const focusSetIndex = focused
+    ? Math.min(focused.setIndex, Math.max(0, focusValues.length - 1))
+    : 0;
+  const focusValue = focusValues[focusSetIndex];
+  const focusPosition = focusExerciseIndex * 1000 + focusSetIndex;
+  if (
+    lastFocusPosition.current !== null &&
+    lastFocusPosition.current !== focusPosition
+  )
+    slideDirection.current =
+      focusPosition > lastFocusPosition.current ? 1 : -1;
+  lastFocusPosition.current = focusPosition;
+  const focusChecked = focusChecks[focusSetIndex] ?? false;
+  const focusBaseline =
+    focusExercise && focusValue
+      ? (session.baselineSetValues[focusExercise.id]?.[focusSetIndex] ??
+        focusValue)
+      : null;
+  const focusGains =
+    focusValue && focusBaseline
+      ? gainsForSet(focusValue, focusBaseline, weightUnit)
+      : { repsGain: 0, weightGainKg: 0 };
+  const focusHasGain = focusGains.repsGain > 0 || focusGains.weightGainKg > 0;
+  const focusShownWeight =
+    !focusValue || focusValue.weightKg === null
+      ? 0
+      : weightUnit === "lbs"
+        ? focusValue.weightKg * 2.20462
+        : focusValue.weightKg;
+  const allSetsDone = totalSets > 0 && completedCount >= totalSets;
+  const weightStep = weightUnit === "kg" ? 0.5 : 1;
+  const completionEffort = completionSummary
+    ? EFFORT_OPTIONS.find((option) => option.value === completionSummary.effort)
+    : undefined;
+  const completionRecords = completionSummary?.personalRecords ?? [];
+  const focusLastSets = focusExercise
+    ? lastPerformanceSets.current[focusExercise.id]
+    : undefined;
+  const focusSuggestion =
+    focusExercise && !focusSkipped && focusLastSets
+      ? suggestNextWeight({
+          lastSets: focusLastSets,
+          targets: setValuesForExercise(focusExercise),
+          unit: weightUnit,
+        })
+      : null;
+  const focusOpenWeights = focusValues
+    .filter((_, setIndex) => !focusChecks[setIndex])
+    .map((value) => value.weightKg);
+  const focusSuggestionPending = Boolean(
+    focusSuggestion &&
+      suggestionChangesSets(focusSuggestion, focusOpenWeights, weightUnit),
+  );
+  const focusSuggestionText = focusSuggestion
+    ? formatSuggestedWeight(
+        focusSuggestion,
+        weightUnit,
+        usesDecimalComma(language),
+      )
+    : "";
+  // After a tap the chip stays as a quiet confirmation instead of vanishing.
+  const focusSuggestionApplied = Boolean(
+    focusSuggestion &&
+      !focusSuggestionPending &&
+      focusOpenWeights.length > 0 &&
+      focusExercise &&
+      appliedSuggestions.current.has(focusExercise.id),
+  );
+
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
       <ScrollView
@@ -1536,10 +1864,22 @@ export default function ActiveWorkoutScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: restDockClearance }}
         scrollIndicatorInsets={{ bottom: restDockClearance }}
+        // The glass header floats; the workout scrolls beneath it.
+        stickyHeaderIndices={[0]}
       >
-        <View className="flex-row items-center pt-3 pb-6">
+        <View
+          testID="active-header"
+          style={{
+            paddingTop: 12,
+            paddingBottom: 4,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            zIndex: 2,
+          }}
+        >
+          <ScrollEdgeFade />
           <GlassButton
-            accessibilityRole="button"
             accessibilityLabel={t("Zurück", "Back")}
             onPress={() => {
               hapticTap();
@@ -1549,635 +1889,804 @@ export default function ActiveWorkoutScreen() {
                 router.replace("/");
               }
             }}
-            style={{ marginRight: 8 }}
-            surfaceStyle={{
-              width: 44,
-              height: 44,
+            surfaceStyle={{ width: 44, height: 44 }}
+          >
+            <IconSymbol
+              name="chevron.left"
+              size={20}
+              color={colors.foreground}
+            />
+          </GlassButton>
+          <LiquidGlassSurface
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 44,
+              paddingHorizontal: 14,
+              paddingVertical: 4,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <IconSymbol
-              name="chevron.right"
-              size={22}
-              color={colors.foreground}
-              style={{ transform: [{ rotate: "180deg" }] }}
-            />
-          </GlassButton>
-          <View className="flex-1">
-            <View
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-            >
-              <GoldAccent />
-              <Text
-                className="text-muted"
-                style={{ ...ZAYMAX_DESIGN.typography.eyebrow, flexShrink: 1 }}
-              >
-                {t("AKTIVES TRAINING", "ACTIVE WORKOUT")}
-              </Text>
-            </View>
             <Text
-              className="mt-1 text-foreground"
-              style={ZAYMAX_DESIGN.typography.pageTitle}
+              numberOfLines={1}
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                fontWeight: "600",
+                color: colors.foreground,
+              }}
             >
               {workout.title}
             </Text>
-          </View>
-          <View
+            <Text
+              testID="active-exercise-position"
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                color: colors.muted,
+              }}
+            >
+              {t(
+                `Übung ${focusExerciseIndex + 1} von ${exerciseCount}`,
+                `Exercise ${focusExerciseIndex + 1} of ${exerciseCount}`,
+                `Ćwiczenie ${focusExerciseIndex + 1} z ${exerciseCount}`,
+              )}
+            </Text>
+          </LiquidGlassSurface>
+          <LiquidGlassSurface
+            accessible
             accessibilityLabel={t(
               `Trainingszeit ${formatWorkoutClock(workoutElapsedSeconds)}`,
               `Workout time ${formatWorkoutClock(workoutElapsedSeconds)}`,
               `Czas treningu ${formatWorkoutClock(workoutElapsedSeconds)}`,
             )}
             style={{
-              minWidth: 88,
-              flexDirection: "row",
+              minWidth: 64,
+              height: 44,
+              paddingHorizontal: 12,
               alignItems: "center",
               justifyContent: "center",
-              gap: 7,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: colors.border,
-              borderRadius: ZAYMAX_DESIGN.radius.round,
-              borderCurve: "continuous",
-              backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-              paddingHorizontal: 10,
-              paddingVertical: 8,
             }}
           >
-            <IconSymbol name="timer" size={16} color={colors.foreground} />
-            <View>
-              <Text
-                style={{
-                  color: colors.muted,
-                  fontSize: 10,
-                  lineHeight: 14,
-                  fontWeight: "600",
-                  letterSpacing: 0.4,
-                }}
-              >
-                {t("ZEIT", "TIME", "CZAS")}
-              </Text>
-              <Text
-                style={{
-                  marginTop: 1,
-                  color: colors.foreground,
-                  fontSize: 14,
-                  fontWeight: "700",
-                  fontVariant: ["tabular-nums"],
-                }}
-              >
-                {formatWorkoutClock(workoutElapsedSeconds)}
-              </Text>
-            </View>
-          </View>
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                fontWeight: "600",
+                color: ZAYMAX_DESIGN.colors.accent,
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {formatWorkoutClock(workoutElapsedSeconds)}
+            </Text>
+          </LiquidGlassSurface>
         </View>
 
         <View
-          className="bg-surface p-[18px]"
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t(
+            `${completedCount} von ${totalSets} Sätzen erledigt`,
+            `${completedCount} of ${totalSets} sets done`,
+            `${completedCount} z ${totalSets} serii ukończono`,
+          )}
           style={{
-            position: "relative",
+            marginTop: 16,
+            height: 4,
             overflow: "hidden",
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: colors.border,
-            borderRadius: ZAYMAX_DESIGN.radius.card,
+            borderRadius: ZAYMAX_DESIGN.radius.round,
             borderCurve: "continuous",
-            backgroundColor: "transparent",
-            ...ZAYMAX_DESIGN.shadow,
+            backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
           }}
         >
-          <GlassMaterial intensity={28} />
-          <View
-            className="flex-row items-end justify-between"
-            style={{ flexWrap: "wrap", gap: 8 }}
-          >
-            <View>
-              <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                <Text
-                  className="text-muted"
-                  style={ZAYMAX_DESIGN.typography.eyebrow}
-                >
-                  {t("FORTSCHRITT", "PROGRESS")}
-                </Text>
-                <Animated.View style={emeraldStyle} pointerEvents="none">
-                  <GoldAccent variant="dot" />
-                </Animated.View>
-              </View>
-              <Text className="mt-2 text-4xl font-semibold text-foreground">
-                {completedCount}
-                <Text className="text-base font-medium text-muted">
-                  {" "}
-                  / {totalSets}
-                </Text>
-              </Text>
-            </View>
-            {improvement ? (
-              <View
-                testID="active-progress-gains"
-                style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  width: stackedNumberFields ? "100%" : undefined,
-                  maxWidth: "100%",
-                  alignItems: "center",
-                  gap: 9,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: colors.border,
-                  backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  paddingHorizontal: 9,
-                  paddingVertical: 6,
-                }}
-              >
-                {improvement.repsGain ? (
-                  <ProgressMark
-                    icon="medal.fill"
-                    value={`+${improvement.repsGain}`}
-                    size={17}
-                  />
-                ) : null}
-                {improvement.weightGainKg ? (
-                  <ProgressMark
-                    icon="dumbbell.fill"
-                    value={`+${displayWeightGain(improvement.weightGainKg, weightUnit)}`}
-                    size={17}
-                  />
-                ) : null}
-              </View>
-            ) : (
-              <Text className="text-sm text-muted">
-                {Math.round(progress)} %
-              </Text>
-            )}
-          </View>
-          <View className="mt-4 h-1.5 overflow-hidden rounded-full bg-background">
+          <Animated.View
+            style={[
+              {
+                height: "100%",
+                borderRadius: ZAYMAX_DESIGN.radius.round,
+                borderCurve: "continuous",
+                backgroundColor: ZAYMAX_DESIGN.colors.accent,
+              },
+              progressStyle,
+            ]}
+          />
+        </View>
+        <View
+          style={{
+            marginTop: 8,
+            minHeight: 22,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Animated.View
               style={[
                 {
-                  height: "100%",
-                  backgroundColor:
-                    progress === 100
-                      ? ZAYMAX_DESIGN.colors.success
-                      : colors.foreground,
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: ZAYMAX_DESIGN.colors.accent,
                 },
-                progressStyle,
+                emeraldStyle,
               ]}
+              pointerEvents="none"
             />
-          </View>
-        </View>
-
-        <Text
-          className="mt-8 text-foreground"
-          style={ZAYMAX_DESIGN.typography.sectionTitle}
-        >
-          {t("Deine Sätze", "Your sets")}
-        </Text>
-        <Text className="mt-1 text-muted" style={ZAYMAX_DESIGN.typography.body}>
-          {t(
-            "Passe Satzanzahl, Wiederholungen und Gewicht direkt an.",
-            "Adjust sets, repetitions and weight directly.",
-          )}
-        </Text>
-
-        {workout.exercises.map((exercise, exerciseIndex) => {
-          const values = session.setValues[exercise.id] ?? [];
-          const checkedSets = session.completedSets[exercise.id] ?? [];
-          const skipped = Boolean(session.skippedExercises[exercise.id]);
-          return (
-            <Animated.View
-              key={exercise.id}
-              entering={
-                reduceMotion
-                  ? undefined
-                  : FadeInDown.delay(
-                      Math.min(exerciseIndex * 35, 140),
-                    ).duration(ZAYMAX_DESIGN.motion.standard)
-              }
-              layout={
-                reduceMotion
-                  ? undefined
-                  : Layout.duration(ZAYMAX_DESIGN.motion.quick)
-              }
+            <Text
               style={{
-                marginTop: 12,
-                padding: 16,
-                position: "relative",
-                overflow: "hidden",
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: skipped ? colors.muted : colors.border,
-                borderRadius: ZAYMAX_DESIGN.radius.card,
-                borderCurve: "continuous",
-                backgroundColor: "transparent",
+                ...ZAYMAX_DESIGN.typography.caption,
+                color: colors.muted,
               }}
             >
-              <GlassMaterial intensity={skipped ? 15 : 24} />
-              <View className="flex-row items-center justify-between">
-                <View className="flex-1 pr-3">
-                  <Text
-                    className="text-foreground"
-                    style={ZAYMAX_DESIGN.typography.sectionTitle}
-                  >
-                    {exercise.name}
-                  </Text>
-                  <Text className="mt-1 text-sm text-muted">
-                    {skipped
-                      ? t("Übersprungen", "Skipped", "Pominięto")
-                      : `${checkedSets.filter(Boolean).length}/${values.length} ${t(
-                          "geschafft",
-                          "completed",
-                          "ukończono",
-                        )}`}
-                  </Text>
-                </View>
-                <View className="flex-row gap-2">
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Satz entfernen", "Remove set")}
-                    hitSlop={3}
-                    onPress={() => removeSet(exercise.id)}
-                    disabled={skipped || values.length <= 1}
-                    style={({ pressed }) => [
-                      {
-                        width: 38,
-                        height: 38,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderRadius: ZAYMAX_DESIGN.radius.round,
-                        borderCurve: "continuous",
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: colors.border,
-                        opacity:
-                          skipped || values.length <= 1
-                            ? 0.3
-                            : pressed
-                              ? 0.55
-                              : 1,
-                      },
-                    ]}
-                  >
-                    <IconSymbol
-                      name="minus"
-                      size={20}
-                      color={colors.foreground}
-                    />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Satz hinzufügen", "Add set")}
-                    hitSlop={3}
-                    onPress={() => addSet(exercise.id)}
-                    disabled={skipped || values.length >= 20}
-                    style={({ pressed }) => [
-                      {
-                        width: 38,
-                        height: 38,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderRadius: ZAYMAX_DESIGN.radius.round,
-                        borderCurve: "continuous",
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: ZAYMAX_DESIGN.colors.borderStrong,
-                        opacity:
-                          skipped || values.length >= 20
-                            ? 0.3
-                            : pressed
-                              ? 0.55
-                              : 1,
-                      },
-                    ]}
-                  >
-                    <IconSymbol
-                      name="plus"
-                      size={20}
-                      color={colors.foreground}
-                    />
-                  </Pressable>
-                </View>
-              </View>
-
-              <Pressable
-                testID="active-skip-exercise"
-                accessibilityRole="button"
-                accessibilityState={{ selected: skipped }}
-                aria-pressed={skipped}
-                accessibilityLabel={
-                  skipped
-                    ? t(
-                        "Übung heute doch trainieren",
-                        "Train exercise today",
-                        "Wykonaj ćwiczenie dzisiaj",
-                      )
-                    : t(
-                        "Übung heute auslassen",
-                        "Skip exercise today",
-                        "Pomiń ćwiczenie dzisiaj",
-                      )
-                }
-                onPress={() => toggleExerciseSkipped(exercise.id)}
-                style={({ pressed }) => ({
-                  minHeight: 44,
-                  marginTop: 13,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  backgroundColor: skipped
-                    ? ZAYMAX_DESIGN.colors.surfaceSoft
-                    : "transparent",
-                  opacity: pressed ? 0.6 : 1,
-                })}
-              >
-                <IconSymbol
-                  name={skipped ? "arrow.counterclockwise" : "chevron.right"}
-                  size={18}
-                  color={skipped ? colors.foreground : colors.muted}
+              {completedCount}/{totalSets} {t("Sätze", "sets", "serii")}
+            </Text>
+          </View>
+          {improvement ? (
+            <Animated.View
+              key={improvement.sequence}
+              entering={popIn(reduceMotion)}
+              testID="active-progress-gains"
+              style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
+            >
+              {improvement.repsGain ? (
+                <ProgressMark
+                  icon="medal.fill"
+                  value={`+${improvement.repsGain}`}
+                  size={15}
                 />
+              ) : null}
+              {improvement.weightGainKg ? (
+                <ProgressMark
+                  icon="dumbbell.fill"
+                  value={`+${displayWeightGain(improvement.weightGainKg, weightUnit)}`}
+                  size={15}
+                />
+              ) : null}
+            </Animated.View>
+          ) : (
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                color: colors.muted,
+              }}
+            >
+              {Math.round(progress)} %
+            </Text>
+          )}
+        </View>
+
+        {focusExercise ? (
+          <Animated.View
+            key={focusExercise.id}
+            testID="active-focus"
+            entering={slideIn(slideDirection.current, reduceMotion)}
+            style={{ marginTop: 24, alignItems: "center" }}
+          >
+            <View
+              style={{
+                width: "100%",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <ExerciseStepButton
+                direction="previous"
+                disabled={focusExerciseIndex === 0}
+                label={t("Vorherige Übung", "Previous exercise", "Poprzednie ćwiczenie")}
+                onPress={() => focusExerciseAt(focusExerciseIndex - 1)}
+                colors={colors}
+              />
+              <Text
+                testID="active-exercise-name"
+                accessibilityRole="header"
+                style={{
+                  ...ZAYMAX_DESIGN.typography.pageTitle,
+                  fontSize: 24,
+                  lineHeight: 30,
+                  color: colors.foreground,
+                  flex: 1,
+                  minWidth: 0,
+                  textAlign: "center",
+                }}
+              >
+                {focusExercise.name}
+              </Text>
+              <ExerciseStepButton
+                direction="next"
+                disabled={focusExerciseIndex >= exerciseCount - 1}
+                label={t("Nächste Übung", "Next exercise", "Następne ćwiczenie")}
+                onPress={() => focusExerciseAt(focusExerciseIndex + 1)}
+                colors={colors}
+              />
+            </View>
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                color: focusSkipped
+                  ? colors.muted
+                  : focusChecked
+                    ? ZAYMAX_DESIGN.colors.accent
+                    : colors.muted,
+                marginTop: 2,
+              }}
+            >
+              {focusSkipped
+                ? t("Heute ausgelassen", "Skipped today", "Pominięto dzisiaj")
+                : focusValues.length
+                  ? `${t(
+                      `Satz ${focusSetIndex + 1} von ${focusValues.length}`,
+                      `Set ${focusSetIndex + 1} of ${focusValues.length}`,
+                      `Seria ${focusSetIndex + 1} z ${focusValues.length}`,
+                    )}${focusChecked ? ` · ${t("erledigt", "done", "ukończona")}` : ""}`
+                  : t("Keine Sätze", "No sets", "Brak serii")}
+            </Text>
+
+            {focusSkipped ? (
+              <View style={{ width: "100%", marginTop: 28, alignItems: "center" }}>
                 <Text
                   style={{
-                    ...ZAYMAX_DESIGN.typography.button,
-                    color: skipped ? colors.foreground : colors.muted,
-                    flexShrink: 1,
+                    ...ZAYMAX_DESIGN.typography.body,
+                    color: colors.muted,
                     textAlign: "center",
+                    maxWidth: 300,
                   }}
                 >
-                  {skipped
-                    ? t("Doch trainieren", "Train it", "Wykonaj ćwiczenie")
-                    : t("Heute auslassen", "Skip today", "Pomiń dzisiaj")}
+                  {t(
+                    "Diese Übung wird heute nicht gewertet und bleibt in deinem Workout erhalten.",
+                    "This exercise will not count today and stays in your workout.",
+                    "To ćwiczenie nie będzie dziś liczone i pozostanie w Twoim treningu.",
+                  )}
                 </Text>
-              </Pressable>
-
-              {skipped ? (
-                <View
-                  style={{
-                    marginTop: 12,
-                    borderRadius: ZAYMAX_DESIGN.radius.nested,
+                <MotionPressable
+                  testID="active-skip-exercise"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: true }}
+                  aria-pressed
+                  accessibilityLabel={t(
+                    "Übung heute doch trainieren",
+                    "Train exercise today",
+                    "Wykonaj ćwiczenie dzisiaj",
+                  )}
+                  onPress={() => toggleExerciseSkipped(focusExercise.id)}
+                  style={({ pressed }) => ({
+                    marginTop: 18,
+                    minHeight: 50,
+                    paddingHorizontal: 24,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: ZAYMAX_DESIGN.radius.round,
                     borderCurve: "continuous",
-                    borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: colors.border,
-                    backgroundColor: colors.background,
-                    padding: 14,
+                    backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <Text
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.button,
+                      color: colors.foreground,
+                    }}
+                  >
+                    {t("Doch trainieren", "Train it", "Wykonaj ćwiczenie")}
+                  </Text>
+                </MotionPressable>
+              </View>
+            ) : focusValue ? (
+              <>
+                <Animated.View
+                  key={`${focusExercise.id}:${focusSetIndex}`}
+                  entering={slideIn(slideDirection.current, reduceMotion)}
+                  testID="active-set-surface"
+                  style={{
+                    position: "relative",
+                    width: "100%",
+                    marginTop: 20,
+                    paddingVertical: 20,
+                    paddingHorizontal: 12,
+                    borderRadius: ZAYMAX_DESIGN.radius.hero,
+                    borderCurve: "continuous",
+                    backgroundColor: focusChecked
+                      ? ZAYMAX_DESIGN.colors.successSoft
+                      : ZAYMAX_DESIGN.colors.surface,
+                    overflow: "hidden",
                   }}
                 >
-                  <Text className="text-center text-sm font-bold text-muted">
-                    {t(
-                      "Diese Übung wird heute nicht gewertet und bleibt in deinem Workout erhalten.",
-                      "This exercise will not count today and stays in your workout.",
-                      "To ćwiczenie nie będzie dziś liczone i pozostanie w Twoim treningu.",
-                    )}
-                  </Text>
-                </View>
-              ) : null}
-
-              <View
-                className="mt-4 gap-2"
-                style={{ display: skipped ? "none" : "flex" }}
-              >
-                {values.map((value, setIndex) => {
-                  const checked = checkedSets[setIndex] ?? false;
-                  const baseline =
-                    session.baselineSetValues[exercise.id]?.[setIndex] ?? value;
-                  const gains = gainsForSet(value, baseline, weightUnit);
-                  const hasGain = gains.repsGain > 0 || gains.weightGainKg > 0;
-                  const shownWeight =
-                    value.weightKg === null
-                      ? 0
-                      : weightUnit === "lbs"
-                        ? value.weightKg * 2.20462
-                        : value.weightKg;
-                  return (
-                    <View
-                      key={setIndex}
-                      testID="active-set-surface"
-                      style={{
-                        position: "relative",
-                        overflow: "hidden",
-                        borderRadius: ZAYMAX_DESIGN.radius.nested,
-                        borderCurve: "continuous",
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: checked
-                          ? ZAYMAX_DESIGN.colors.emeraldLine
-                          : "transparent",
-                        backgroundColor: checked
-                          ? ZAYMAX_DESIGN.colors.successSoft
-                          : colors.background,
-                        padding: 12,
-                      }}
-                    >
-                      {improvement?.exerciseId === exercise.id &&
-                      improvement.setIndex === setIndex &&
-                      improvement.repsGain > 0 &&
-                      improvement.weightGainKg > 0 ? (
-                        <EmeraldConfetti burst={improvement.sequence} />
-                      ) : null}
-                      <View
-                        className="flex-row items-center"
-                        style={{ flexWrap: "wrap", rowGap: 8 }}
-                      >
-                        <Pressable
-                          accessibilityRole="checkbox"
-                          hitSlop={5}
-                          accessibilityState={{ checked }}
-                          aria-checked={checked}
-                          accessibilityLabel={t(
-                            `Satz ${setIndex + 1} abhaken`,
-                            `Complete set ${setIndex + 1}`,
-                            `Oznacz serię ${setIndex + 1} jako ukończoną`,
-                          )}
-                          onPress={() => toggleSet(exercise.id, setIndex)}
-                          style={({ pressed }) => [
-                            {
-                              width: 34,
-                              height: 34,
-                              alignItems: "center",
-                              justifyContent: "center",
-                              borderRadius: ZAYMAX_DESIGN.radius.round,
-                              borderCurve: "continuous",
-                              borderWidth: StyleSheet.hairlineWidth,
-                              borderColor: checked
-                                ? ZAYMAX_DESIGN.colors.success
-                                : colors.muted,
-                              backgroundColor: checked
-                                ? ZAYMAX_DESIGN.colors.success
-                                : "transparent",
-                              opacity: pressed ? 0.65 : 1,
-                            },
-                          ]}
-                        >
-                          {checked ? (
-                            <Text
-                              style={{
-                                color: colors.background,
-                                fontWeight: "700",
-                              }}
-                            >
-                              ✓
-                            </Text>
-                          ) : null}
-                        </Pressable>
-                        <Text
-                          style={{
-                            marginLeft: 11,
-                            flex: 1,
-                            fontSize: 12,
-                            fontWeight: "600",
-                            letterSpacing: 0.4,
-                            color: colors.muted,
-                          }}
-                        >
-                          {t("SATZ", "SET")}{" "}
-                          {String(setIndex + 1).padStart(2, "0")}
-                        </Text>
-                        {hasGain ? (
-                          <View
-                            testID="active-set-gains"
-                            style={{
-                              flexDirection: "row",
-                              flexWrap: "wrap",
-                              width: stackedNumberFields ? "100%" : undefined,
-                              maxWidth: "100%",
-                              alignItems: "center",
-                              gap: 7,
-                              borderRadius: ZAYMAX_DESIGN.radius.round,
-                              borderCurve: "continuous",
-                              paddingHorizontal: 7,
-                              paddingVertical: 4,
-                            }}
-                          >
-                            {gains.repsGain ? (
-                              <ProgressMark
-                                icon="medal.fill"
-                                value={`+${gains.repsGain}`}
-                                size={15}
-                              />
-                            ) : null}
-                            {gains.weightGainKg ? (
-                              <ProgressMark
-                                icon="dumbbell.fill"
-                                value={`+${displayWeightGain(gains.weightGainKg, weightUnit)}`}
-                                size={15}
-                              />
-                            ) : null}
-                          </View>
-                        ) : null}
-                      </View>
-
-                      <View
-                        testID="active-set-fields"
+                  {improvement?.exerciseId === focusExercise.id &&
+                  improvement.setIndex === focusSetIndex &&
+                  improvement.repsGain > 0 &&
+                  improvement.weightGainKg > 0 ? (
+                    <EmeraldConfetti burst={improvement.sequence} />
+                  ) : null}
+                  <View
+                    testID="active-set-fields"
+                    style={{
+                      flexDirection: stackedNumberFields ? "column" : "row",
+                      gap: stackedNumberFields ? 20 : 8,
+                    }}
+                  >
+                    <NumberField
+                      stacked={stackedNumberFields}
+                      fieldId={`${focusExercise.id}:${focusSetIndex}:reps`}
+                      onInputFocusChange={onInputFocusChange}
+                      label={t("Wiederholungen", "Repetitions")}
+                      caption={t("Wdh.", "reps", "powt.")}
+                      value={focusValue.reps}
+                      integer
+                      colors={colors}
+                      onDecrease={() =>
+                        adjustReps(focusExercise.id, focusSetIndex, -1)
+                      }
+                      onIncrease={() =>
+                        adjustReps(focusExercise.id, focusSetIndex, 1)
+                      }
+                      onChange={(nextValue) =>
+                        changeReps(focusExercise.id, focusSetIndex, nextValue)
+                      }
+                    />
+                    <NumberField
+                      stacked={stackedNumberFields}
+                      fieldId={`${focusExercise.id}:${focusSetIndex}:weight`}
+                      onInputFocusChange={onInputFocusChange}
+                      label={t(
+                        `Gewicht (${weightUnit})`,
+                        `Weight (${weightUnit})`,
+                        `Ciężar (${weightUnit})`,
+                      )}
+                      caption={weightUnit}
+                      value={focusShownWeight}
+                      colors={colors}
+                      onDecrease={() =>
+                        adjustWeight(
+                          focusExercise.id,
+                          focusSetIndex,
+                          -weightStep,
+                        )
+                      }
+                      onIncrease={() =>
+                        adjustWeight(focusExercise.id, focusSetIndex, weightStep)
+                      }
+                      onChange={(nextValue) =>
+                        changeWeight(focusExercise.id, focusSetIndex, nextValue)
+                      }
+                    />
+                  </View>
+                  <View
+                    style={{
+                      marginTop: 16,
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 10,
+                    }}
+                  >
+                    {focusBaseline ? (
+                      <Text
                         style={{
-                          marginTop: 12,
-                          flexDirection: stackedNumberFields ? "column" : "row",
+                          ...ZAYMAX_DESIGN.typography.caption,
+                          color: colors.muted,
+                          textAlign: "center",
+                        }}
+                      >
+                        {t("Letztes Mal", "Last time")}{" "}
+                        {focusBaseline.weightKg
+                          ? `${focusBaseline.reps} × ${displayWeight(focusBaseline.weightKg, weightUnit)}`
+                          : `${focusBaseline.reps} ${t("Wdh.", "reps")} · ${t("ohne Gewicht", "no weight")}`}
+                      </Text>
+                    ) : null}
+                    {focusSuggestion &&
+                    (focusSuggestionPending || focusSuggestionApplied) ? (
+                      <WeightSuggestionChip
+                        testID="active-weight-suggestion"
+                        applied={focusSuggestionApplied}
+                        reduceMotion={reduceMotion}
+                        label={
+                          focusSuggestionApplied
+                            ? t(
+                                `${focusSuggestionText} übernommen`,
+                                `${focusSuggestionText} applied`,
+                                `Ustawiono ${focusSuggestionText}`,
+                              )
+                            : t(
+                                `Vorschlag: ${focusSuggestionText}`,
+                                `Suggestion: ${focusSuggestionText}`,
+                                `Propozycja: ${focusSuggestionText}`,
+                              )
+                        }
+                        accessibilityLabel={
+                          focusSuggestionApplied
+                            ? t(
+                                `Vorschlag übernommen: ${focusSuggestionText} für die offenen Sätze`,
+                                `Suggestion applied: ${focusSuggestionText} for the open sets`,
+                                `Propozycja zastosowana: ${focusSuggestionText} dla otwartych serii`,
+                              )
+                            : t(
+                                `Vorschlag übernehmen: ${focusSuggestionText} für die offenen Sätze`,
+                                `Apply suggestion: ${focusSuggestionText} for the open sets`,
+                                `Zastosuj propozycję: ${focusSuggestionText} dla otwartych serii`,
+                              )
+                        }
+                        accessibilityHint={t(
+                          "Letztes Mal hast du alle Sätze geschafft.",
+                          "Last time you completed every set.",
+                          "Ostatnio wykonałeś wszystkie serie.",
+                        )}
+                        onPress={
+                          focusSuggestionApplied
+                            ? undefined
+                            : () =>
+                                applyWeightSuggestion(
+                                  focusExercise.id,
+                                  focusSuggestion.weightKg,
+                                )
+                        }
+                      />
+                    ) : null}
+                    {focusHasGain ? (
+                      <View
+                        testID="active-set-gains"
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
                           gap: 8,
                         }}
                       >
-                        <NumberField
-                          stacked={stackedNumberFields}
-                          fieldId={`${exercise.id}:${setIndex}:reps`}
-                          onInputFocusChange={onInputFocusChange}
-                          label={t("Wiederholungen", "Repetitions")}
-                          value={value.reps}
-                          integer
-                          colors={colors}
-                          onDecrease={() =>
-                            adjustReps(exercise.id, setIndex, -1)
-                          }
-                          onIncrease={() =>
-                            adjustReps(exercise.id, setIndex, 1)
-                          }
-                          onChange={(nextValue) =>
-                            changeReps(exercise.id, setIndex, nextValue)
-                          }
-                        />
-                        <NumberField
-                          stacked={stackedNumberFields}
-                          fieldId={`${exercise.id}:${setIndex}:weight`}
-                          onInputFocusChange={onInputFocusChange}
-                          label={t(
-                            `Gewicht (${weightUnit})`,
-                            `Weight (${weightUnit})`,
-                            `Ciężar (${weightUnit})`,
-                          )}
-                          value={shownWeight}
-                          colors={colors}
-                          onDecrease={() => {
-                            const step = weightUnit === "kg" ? 0.5 : 1;
-                            adjustWeight(exercise.id, setIndex, -step);
-                          }}
-                          onIncrease={() => {
-                            const step = weightUnit === "kg" ? 0.5 : 1;
-                            adjustWeight(exercise.id, setIndex, step);
-                          }}
-                          onChange={(nextValue) =>
-                            changeWeight(exercise.id, setIndex, nextValue)
-                          }
-                        />
+                        {focusGains.repsGain ? (
+                          <ProgressMark
+                            icon="medal.fill"
+                            value={`+${focusGains.repsGain}`}
+                            size={14}
+                          />
+                        ) : null}
+                        {focusGains.weightGainKg ? (
+                          <ProgressMark
+                            icon="dumbbell.fill"
+                            value={`+${displayWeightGain(focusGains.weightGainKg, weightUnit)}`}
+                            size={14}
+                          />
+                        ) : null}
                       </View>
-                      <Text
-                        style={{
-                          marginTop: 10,
-                          ...ZAYMAX_DESIGN.typography.caption,
-                          color: colors.muted,
-                        }}
-                      >
-                        {t("Letztes Mal", "Last time")}: {baseline.reps}{" "}
-                        {t("Wdh.", "reps")} ·{" "}
-                        {baseline.weightKg
-                          ? displayWeight(baseline.weightKg, weightUnit)
-                          : t("ohne Gewicht", "no weight")}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
+                    ) : null}
+                  </View>
+                </Animated.View>
 
-              {feedbackSettings.restTimerEnabled && (
-                <Pressable
-                  onPress={startRest}
-                  style={({ pressed }) => [
-                    {
-                      marginTop: 13,
-                      alignSelf: "flex-start",
-                      display: skipped ? "none" : "flex",
-                      opacity: pressed ? 0.55 : 1,
-                    },
-                  ]}
+                <View
+                  testID="active-set-chips"
+                  style={{
+                    marginTop: 16,
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: 8,
+                  }}
                 >
-                  <Text className="text-sm font-semibold text-muted">
-                    {t("Pause starten", "Start rest")}
+                  {focusValues.map((_, setIndex) => {
+                    const done = focusChecks[setIndex] ?? false;
+                    const current = setIndex === focusSetIndex;
+                    return (
+                      <MotionPressable
+                        key={setIndex}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: current }}
+                        accessibilityLabel={t(
+                          `Satz ${setIndex + 1} anzeigen${done ? ", erledigt" : ""}`,
+                          `Show set ${setIndex + 1}${done ? ", done" : ""}`,
+                          `Pokaż serię ${setIndex + 1}${done ? ", ukończona" : ""}`,
+                        )}
+                        onPress={() => {
+                          hapticSelection();
+                          setFocus({
+                            exerciseId: focusExercise.id,
+                            setIndex,
+                          });
+                        }}
+                        style={({ pressed }) => ({
+                          width: 44,
+                          height: 44,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderRadius: ZAYMAX_DESIGN.radius.round,
+                          borderCurve: "continuous",
+                          borderWidth: current ? 2 : 0,
+                          borderColor: current
+                            ? colors.foreground
+                            : "transparent",
+                          backgroundColor: done
+                            ? ZAYMAX_DESIGN.colors.accent
+                            : ZAYMAX_DESIGN.colors.surface,
+                          opacity: pressed ? 0.65 : 1,
+                        })}
+                      >
+                        <ChipPop done={done} reduceMotion={reduceMotion}>
+                          <Text
+                            style={{
+                              ...ZAYMAX_DESIGN.typography.caption,
+                              fontWeight: "700",
+                              color: done
+                                ? ZAYMAX_DESIGN.colors.onAction
+                                : colors.foreground,
+                            }}
+                          >
+                            {done ? "✓" : setIndex + 1}
+                          </Text>
+                        </ChipPop>
+                      </MotionPressable>
+                    );
+                  })}
+                  <MotionPressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("Satz hinzufügen", "Add set")}
+                    disabled={focusValues.length >= 20}
+                    onPress={() => {
+                      const nextIndex = focusValues.length;
+                      addSet(focusExercise.id);
+                      setFocus({
+                        exerciseId: focusExercise.id,
+                        setIndex: nextIndex,
+                      });
+                    }}
+                    style={({ pressed }) => ({
+                      width: 44,
+                      height: 44,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: ZAYMAX_DESIGN.radius.round,
+                      borderCurve: "continuous",
+                      borderWidth: 1,
+                      borderStyle: "dashed",
+                      borderColor: ZAYMAX_DESIGN.colors.borderStrong,
+                      opacity:
+                        focusValues.length >= 20 ? 0.3 : pressed ? 0.6 : 1,
+                    })}
+                  >
+                    <IconSymbol
+                      name="plus"
+                      size={16}
+                      color={colors.muted}
+                    />
+                  </MotionPressable>
+                </View>
+
+                <MotionPressable
+                  testID="active-complete-set"
+                  pressFeel="emphasis"
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: focusChecked }}
+                  aria-checked={focusChecked}
+                  accessibilityLabel={t(
+                    `Satz ${focusSetIndex + 1} abhaken`,
+                    `Complete set ${focusSetIndex + 1}`,
+                    `Oznacz serię ${focusSetIndex + 1} jako ukończoną`,
+                  )}
+                  disabled={aborting || finishing}
+                  onPress={completeFocusedSet}
+                  style={({ pressed }) => ({
+                    width: "100%",
+                    marginTop: 20,
+                    minHeight: 58,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: ZAYMAX_DESIGN.radius.round,
+                    borderCurve: "continuous",
+                    backgroundColor: focusChecked
+                      ? ZAYMAX_DESIGN.colors.surfaceRaised
+                      : ZAYMAX_DESIGN.colors.action,
+                    opacity: aborting || finishing ? 0.4 : pressed ? 0.82 : 1,
+                  })}
+                >
+                  <Text
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.button,
+                      fontSize: 17,
+                      color: focusChecked
+                        ? colors.foreground
+                        : ZAYMAX_DESIGN.colors.onAction,
+                    }}
+                  >
+                    {focusChecked
+                      ? t("Satz wieder öffnen", "Reopen set", "Otwórz serię ponownie")
+                      : t("Satz fertig", "Set done", "Seria gotowa")}
                   </Text>
-                </Pressable>
-              )}
-            </Animated.View>
-          );
-        })}
+                </MotionPressable>
+
+                <View
+                  style={{
+                    marginTop: 6,
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                  }}
+                >
+                  <QuietAction
+                    label={t("Satz entfernen", "Remove set")}
+                    disabled={focusValues.length <= 1}
+                    onPress={() => removeSet(focusExercise.id)}
+                    colors={colors}
+                  />
+                  <QuietAction
+                    testID="active-skip-exercise"
+                    label={t("Heute auslassen", "Skip today", "Pomiń dzisiaj")}
+                    accessibilityLabel={t(
+                      "Übung heute auslassen",
+                      "Skip exercise today",
+                      "Pomiń ćwiczenie dzisiaj",
+                    )}
+                    onPress={() => toggleExerciseSkipped(focusExercise.id)}
+                    colors={colors}
+                  />
+                </View>
+              </>
+            ) : (
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={t("Satz hinzufügen", "Add set")}
+                onPress={() => {
+                  addSet(focusExercise.id);
+                  setFocus({ exerciseId: focusExercise.id, setIndex: 0 });
+                }}
+                style={({ pressed }) => ({
+                  marginTop: 24,
+                  minHeight: 50,
+                  paddingHorizontal: 24,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
+                  backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    color: colors.foreground,
+                  }}
+                >
+                  {t("Satz hinzufügen", "Add set")}
+                </Text>
+              </MotionPressable>
+            )}
+          </Animated.View>
+        ) : null}
+
+        {allSetsDone ? (
+          <Animated.Text
+            entering={softFadeIn(reduceMotion)}
+            style={{
+              ...ZAYMAX_DESIGN.typography.body,
+              color: ZAYMAX_DESIGN.colors.accent,
+              textAlign: "center",
+              marginTop: 24,
+            }}
+          >
+            {t(
+              "Alle Sätze erledigt. Stark!",
+              "All sets done. Strong work!",
+              "Wszystkie serie ukończone. Mocno!",
+            )}
+          </Animated.Text>
+        ) : null}
 
         <MotionPressable
           accessibilityRole="button"
+          pressFeel={allSetsDone ? "emphasis" : "subtle"}
           onPress={finish}
           disabled={aborting || finishing}
           style={({ pressed }) => [
             {
-              marginTop: 20,
+              marginTop: allSetsDone ? 12 : 28,
+              minHeight: 54,
+              alignItems: "center",
+              justifyContent: "center",
               borderRadius: ZAYMAX_DESIGN.radius.round,
               borderCurve: "continuous",
-              backgroundColor: ZAYMAX_DESIGN.colors.action,
-              paddingVertical: 16,
+              backgroundColor: allSetsDone
+                ? ZAYMAX_DESIGN.colors.action
+                : ZAYMAX_DESIGN.colors.surface,
               opacity: aborting || finishing ? 0.4 : pressed ? 0.8 : 1,
             },
           ]}
         >
           <Text
-            className="text-center text-background"
-            style={ZAYMAX_DESIGN.typography.button}
+            style={{
+              ...ZAYMAX_DESIGN.typography.button,
+              textAlign: "center",
+              color: allSetsDone
+                ? ZAYMAX_DESIGN.colors.onAction
+                : colors.foreground,
+            }}
           >
             {t("Workout beenden", "Finish workout")}
           </Text>
         </MotionPressable>
+
+        <Text
+          style={{
+            ...ZAYMAX_DESIGN.typography.sectionTitle,
+            color: colors.foreground,
+            marginTop: 32,
+            marginBottom: 8,
+          }}
+        >
+          {t("Übersicht", "Overview", "Przegląd")}
+        </Text>
+        <View
+          testID="active-exercise-overview"
+          style={{
+            borderRadius: ZAYMAX_DESIGN.radius.card,
+            borderCurve: "continuous",
+            backgroundColor: ZAYMAX_DESIGN.colors.surface,
+            overflow: "hidden",
+          }}
+        >
+          {workout.exercises.map((exercise, exerciseIndex) => {
+            const values = session.setValues[exercise.id] ?? [];
+            const checks = session.completedSets[exercise.id] ?? [];
+            const skipped = Boolean(session.skippedExercises[exercise.id]);
+            const done = checks.filter(Boolean).length;
+            const current = exerciseIndex === focusExerciseIndex;
+            const finished = !skipped && values.length > 0 && done >= values.length;
+            return (
+              <MotionPressable
+                key={exercise.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: current }}
+                accessibilityLabel={t(
+                  `${exercise.name} öffnen, ${skipped ? "ausgelassen" : `${done} von ${values.length} Sätzen`}`,
+                  `Open ${exercise.name}, ${skipped ? "skipped" : `${done} of ${values.length} sets`}`,
+                  `Otwórz ${exercise.name}, ${skipped ? "pominięto" : `${done} z ${values.length} serii`}`,
+                )}
+                onPress={() => focusExerciseAt(exerciseIndex)}
+                style={({ pressed }) => ({
+                  minHeight: 52,
+                  paddingHorizontal: 16,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  borderTopWidth: exerciseIndex === 0 ? 0 : StyleSheet.hairlineWidth,
+                  borderTopColor: colors.border,
+                  opacity: pressed ? 0.6 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: finished
+                      ? ZAYMAX_DESIGN.colors.accent
+                      : current
+                        ? colors.foreground
+                        : ZAYMAX_DESIGN.colors.surfaceRaised,
+                  }}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.body,
+                    fontWeight: current ? "600" : "400",
+                    color: skipped ? colors.muted : colors.foreground,
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {exercise.name}
+                </Text>
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.caption,
+                    color: finished ? ZAYMAX_DESIGN.colors.accent : colors.muted,
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {skipped
+                    ? t("Ausgelassen", "Skipped", "Pominięto")
+                    : `${done}/${values.length}`}
+                </Text>
+              </MotionPressable>
+            );
+          })}
+        </View>
 
         <MotionPressable
           accessibilityRole="button"
@@ -2190,20 +2699,21 @@ export default function ActiveWorkoutScreen() {
           onPress={confirmAbortWorkout}
           style={({ pressed }) => [
             {
-              marginTop: 10,
-              borderRadius: ZAYMAX_DESIGN.radius.round,
-              borderCurve: "continuous",
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: colors.border,
-              backgroundColor: colors.surface,
-              paddingVertical: 14,
-              opacity: aborting || finishing ? 0.4 : pressed ? 0.62 : 1,
+              marginTop: 16,
+              minHeight: 48,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: aborting || finishing ? 0.4 : pressed ? 0.55 : 1,
             },
           ]}
         >
           <Text
-            className="text-center text-muted"
-            style={ZAYMAX_DESIGN.typography.button}
+            style={{
+              ...ZAYMAX_DESIGN.typography.button,
+              fontSize: 15,
+              textAlign: "center",
+              color: colors.muted,
+            }}
           >
             {aborting
               ? t("Wird abgebrochen …", "Cancelling …", "Przerywanie …")
@@ -2225,6 +2735,11 @@ export default function ActiveWorkoutScreen() {
             <WorkoutRestTimer
               time={timerText}
               running={timerRunning}
+              remainingSeconds={restDisplayRemaining}
+              totalSeconds={Math.max(
+                session.restSeconds || DEFAULT_REST,
+                restDisplayRemaining,
+              )}
               disabled={aborting || finishing}
               extendDisabled={restDisplayRemaining >= 600}
               onExtend={extendRest}
@@ -2276,7 +2791,7 @@ export default function ActiveWorkoutScreen() {
               className="text-muted"
               style={ZAYMAX_DESIGN.typography.eyebrow}
             >
-              {t("TRAINING ABGESCHLOSSEN", "WORKOUT COMPLETED")}
+              {t("Training abgeschlossen", "Workout completed")}
             </Text>
             <Text
               className="mt-2 text-foreground"
@@ -2362,12 +2877,12 @@ export default function ActiveWorkoutScreen() {
       <Modal
         visible={Boolean(completionSummary) && !sharePreviewVisible}
         transparent
-        animationType={reduceMotion ? "none" : "fade"}
+        animationType={reduceMotion || Platform.OS === "web" ? "none" : "fade"}
         onRequestClose={() => {}}
       >
         <ScrollView
           showsVerticalScrollIndicator={false}
-          style={{ flex: 1, backgroundColor: ZAYMAX_DESIGN.colors.overlay }}
+          style={{ flex: 1, backgroundColor: ZAYMAX_DESIGN.colors.background }}
           contentContainerStyle={{
             flexGrow: 1,
             justifyContent: "center",
@@ -2378,96 +2893,152 @@ export default function ActiveWorkoutScreen() {
         >
           {completionSummary ? (
             <View
-              style={{
-                position: "relative",
-                overflow: "hidden",
-                borderRadius: ZAYMAX_DESIGN.radius.hero,
-                borderCurve: "continuous",
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.border,
-                backgroundColor: "transparent",
-                padding: 20,
-                ...ZAYMAX_DESIGN.shadow,
-              }}
+              testID="workout-finish"
+              style={{ width: "100%", maxWidth: 440, alignSelf: "center" }}
             >
-              <GlassMaterial
-                raised
-                intensity={34}
-                radius={ZAYMAX_DESIGN.radius.hero}
-              />
-              <Text
-                className="text-muted"
-                style={ZAYMAX_DESIGN.typography.eyebrow}
+              <View style={{ alignItems: "center" }}>
+                <WorkoutFinishMark reduceMotion={reduceMotion} />
+                <Animated.View
+                  entering={softFadeIn(reduceMotion, 200)}
+                  style={{ width: "100%", alignItems: "center" }}
+                >
+                  <Text
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.eyebrow,
+                      marginTop: 18,
+                      color: colors.muted,
+                      textAlign: "center",
+                    }}
+                  >
+                    {t(
+                      "Workout gespeichert",
+                      "Workout saved",
+                      "Trening zapisany",
+                    )}
+                  </Text>
+                  <Text
+                    accessibilityRole="header"
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.pageTitle,
+                      marginTop: 4,
+                      color: colors.foreground,
+                      textAlign: "center",
+                    }}
+                  >
+                    {t(
+                      "Stark abgeschlossen.",
+                      "Strong finish.",
+                      "Mocne zakończenie.",
+                    )}
+                  </Text>
+                  <Text
+                    testID="workout-summary-title"
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.body,
+                      marginTop: 6,
+                      color: colors.muted,
+                      textAlign: "center",
+                      flexShrink: 1,
+                    }}
+                  >
+                    {completionSummary.workoutTitle}
+                  </Text>
+                </Animated.View>
+              </View>
+
+              <Animated.View
+                testID="workout-finish-duration-block"
+                entering={softFadeIn(reduceMotion, 320)}
+                style={{ marginTop: 26, alignItems: "center" }}
               >
-                {t("WORKOUT GESPEICHERT", "WORKOUT SAVED")}
-              </Text>
-              <Text
-                className="mt-2 text-foreground"
-                style={ZAYMAX_DESIGN.typography.pageTitle}
-              >
-                {t("Stark abgeschlossen.", "Strong finish.")}
-              </Text>
-              <Text
-                testID="workout-summary-title"
-                className="mt-3 text-foreground"
-                style={{
-                  ...ZAYMAX_DESIGN.typography.body,
-                  fontWeight: "500",
-                  flexShrink: 1,
-                }}
-              >
-                {completionSummary.workoutTitle}
-              </Text>
-              <Text className="mt-2 text-sm text-muted">
-                {t("Gefühl", "Feeling")} ·{" "}
-                {EFFORT_OPTIONS.find(
-                  (option) => option.value === completionSummary.effort,
-                )
-                  ? t(
-                      EFFORT_OPTIONS.find(
-                        (option) => option.value === completionSummary.effort,
-                      )!.deLabel,
-                      EFFORT_OPTIONS.find(
-                        (option) => option.value === completionSummary.effort,
-                      )!.enLabel,
-                      EFFORT_OPTIONS.find(
-                        (option) => option.value === completionSummary.effort,
-                      )!.plLabel,
-                    )
-                  : ""}
-              </Text>
-              <View
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.caption,
+                    color: colors.muted,
+                  }}
+                >
+                  {t("Dauer", "Duration", "Czas")}
+                </Text>
+                <Text
+                  testID="workout-finish-duration"
+                  style={{
+                    marginTop: 2,
+                    fontSize: 40,
+                    lineHeight: 48,
+                    fontWeight: "600",
+                    letterSpacing: -1,
+                    fontVariant: ["tabular-nums"],
+                    color: colors.foreground,
+                    textAlign: "center",
+                    flexShrink: 1,
+                  }}
+                >
+                  {formatWorkoutDuration(
+                    completionSummary.durationSeconds,
+                    language,
+                  )}
+                </Text>
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.caption,
+                    marginTop: 4,
+                    color: colors.muted,
+                    textAlign: "center",
+                  }}
+                >
+                  {t("Gefühl", "Feeling")} ·{" "}
+                  {completionEffort
+                    ? t(
+                        completionEffort.deLabel,
+                        completionEffort.enLabel,
+                        completionEffort.plLabel,
+                      )
+                    : ""}
+                </Text>
+              </Animated.View>
+
+              <Animated.View
                 testID="workout-summary-results"
+                entering={softFadeIn(reduceMotion, 420)}
                 style={{
-                  marginTop: 20,
-                  borderRadius: ZAYMAX_DESIGN.radius.nested,
+                  marginTop: 24,
+                  borderRadius: ZAYMAX_DESIGN.radius.card,
                   borderCurve: "continuous",
-                  backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-                  padding: 14,
+                  backgroundColor: ZAYMAX_DESIGN.colors.surface,
+                  padding: 16,
                 }}
               >
                 <View
                   style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}
                 >
                   <SummaryMetric
-                    label={t("Dauer", "Duration")}
-                    value={formatWorkoutDuration(
-                      completionSummary.durationSeconds,
-                      language,
-                    )}
-                    colors={colors}
-                  />
-                  <SummaryMetric
                     label={t("Sätze", "Sets")}
                     value={String(completionSummary.completedSets)}
+                    countTo={completionSummary.completedSets}
+                    formatCount={(value) => String(Math.round(value))}
+                    animate={!reduceMotion}
                     colors={colors}
                   />
                   <SummaryMetric
-                    label={t("Volumen", "Volume")}
+                    label={t("Übungen", "Exercises", "Ćwiczenia")}
+                    value={String(completionSummary.exerciseCount)}
+                    colors={colors}
+                  />
+                  <SummaryMetric
+                    label={t("Volumen", "Volume", "Objętość")}
                     value={formatVolume(
                       completionSummary.totalVolumeKg,
                       weightUnit,
+                      language,
                     )}
+                    countTo={displayVolume(
+                      completionSummary.totalVolumeKg,
+                      weightUnit,
+                    )}
+                    formatCount={(value) =>
+                      `${formatDisplayNumber(Math.round(value), language)} ${weightUnit}`
+                    }
+                    animate={!reduceMotion}
                     colors={colors}
                     wide
                   />
@@ -2475,8 +3046,8 @@ export default function ActiveWorkoutScreen() {
                 <View
                   testID="workout-summary-achievements"
                   style={{
-                    marginTop: 18,
-                    paddingTop: 16,
+                    marginTop: 16,
+                    paddingTop: 14,
                     borderTopWidth: StyleSheet.hairlineWidth,
                     borderTopColor: colors.border,
                     flexDirection: "row",
@@ -2517,12 +3088,110 @@ export default function ActiveWorkoutScreen() {
                     "New exercise records: your highest repetition or weight value so far.",
                   )}
                 </Text>
-              </View>
-              <View style={{ marginTop: 12 }}>
+              </Animated.View>
+
+              {completionRecords.length ? (
+                <View
+                  testID="workout-finish-records"
+                  style={{
+                    marginTop: 12,
+                    borderRadius: ZAYMAX_DESIGN.radius.card,
+                    borderCurve: "continuous",
+                    backgroundColor: ZAYMAX_DESIGN.colors.surface,
+                    paddingHorizontal: 16,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Text
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.caption,
+                      marginTop: 8,
+                      marginBottom: 2,
+                      color: colors.muted,
+                    }}
+                  >
+                    {completionRecords.length === 1
+                      ? t(
+                          "Neues Höchstgewicht",
+                          "New top weight",
+                          "Nowy najwyższy ciężar",
+                        )
+                      : t(
+                          `${completionRecords.length} neue Höchstgewichte`,
+                          `${completionRecords.length} new top weights`,
+                          `Nowe najwyższe ciężary: ${completionRecords.length}`,
+                        )}
+                  </Text>
+                  {completionRecords.map((record, index) => (
+                    <Animated.View
+                      key={record.exerciseId}
+                      testID="workout-finish-record"
+                      entering={softFadeIn(reduceMotion, 560 + index * 90)}
+                      style={{
+                        minHeight: 48,
+                        paddingVertical: 8,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                        borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                        borderTopColor: colors.border,
+                      }}
+                    >
+                      <IconSymbol
+                        name="medal.fill"
+                        size={18}
+                        color={ZAYMAX_DESIGN.colors.accent}
+                      />
+                      <Text
+                        style={{
+                          ...ZAYMAX_DESIGN.typography.body,
+                          flex: 1,
+                          minWidth: 0,
+                          color: colors.foreground,
+                        }}
+                      >
+                        {record.name}
+                      </Text>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text
+                          style={{
+                            ...ZAYMAX_DESIGN.typography.body,
+                            fontWeight: "600",
+                            fontVariant: ["tabular-nums"],
+                            color: colors.foreground,
+                          }}
+                        >
+                          {formatVolume(record.weightKg, weightUnit, language)}
+                        </Text>
+                        <Text
+                          style={{
+                            ...ZAYMAX_DESIGN.typography.caption,
+                            fontVariant: ["tabular-nums"],
+                            color: ZAYMAX_DESIGN.colors.accent,
+                          }}
+                        >
+                          +
+                          {formatVolume(
+                            record.weightKg - record.previousBestKg,
+                            weightUnit,
+                            language,
+                          )}
+                        </Text>
+                      </View>
+                    </Animated.View>
+                  ))}
+                </View>
+              ) : null}
+
+              <Animated.View
+                entering={softFadeIn(reduceMotion, 520)}
+                style={{ marginTop: 12 }}
+              >
                 <TrainingStreak chooseDays={false} />
-              </View>
-              <Pressable
+              </Animated.View>
+              <MotionPressable
                 testID="workout-summary-share"
+                accessibilityRole="button"
                 accessibilityLabel={t(
                   "Training als Story teilen",
                   "Share workout as a story",
@@ -2534,7 +3203,7 @@ export default function ActiveWorkoutScreen() {
                 }}
                 style={({ pressed }) => ({
                   minHeight: 50,
-                  marginTop: 18,
+                  marginTop: 20,
                   paddingHorizontal: 14,
                   paddingVertical: 12,
                   flexDirection: "row",
@@ -2543,8 +3212,6 @@ export default function ActiveWorkoutScreen() {
                   gap: 9,
                   borderRadius: ZAYMAX_DESIGN.radius.round,
                   borderCurve: "continuous",
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: ZAYMAX_DESIGN.colors.borderStrong,
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
                   opacity: pressed ? 0.65 : 1,
                 })}
@@ -2555,18 +3222,20 @@ export default function ActiveWorkoutScreen() {
                   color={colors.foreground}
                 />
                 <Text
-                  className="text-foreground"
                   style={{
                     ...ZAYMAX_DESIGN.typography.button,
+                    color: colors.foreground,
                     flexShrink: 1,
                     textAlign: "center",
                   }}
                 >
                   {t("Training teilen", "Share workout", "Udostępnij trening")}
                 </Text>
-              </Pressable>
-              <Pressable
+              </MotionPressable>
+              <MotionPressable
                 testID="workout-summary-close"
+                accessibilityRole="button"
+                pressFeel="emphasis"
                 accessibilityLabel={t(
                   "Zusammenfassung schließen",
                   "Close summary",
@@ -2575,26 +3244,29 @@ export default function ActiveWorkoutScreen() {
                   hapticTap();
                   router.replace("/");
                 }}
-                style={({ pressed }) => [
-                  {
-                    marginTop: 10,
-                    borderRadius: ZAYMAX_DESIGN.radius.round,
-                    borderCurve: "continuous",
-                    backgroundColor: ZAYMAX_DESIGN.colors.action,
-                    minHeight: 50,
-                    paddingHorizontal: 14,
-                    paddingVertical: 15,
-                    opacity: pressed ? 0.75 : 1,
-                  },
-                ]}
+                style={({ pressed }) => ({
+                  marginTop: 10,
+                  borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
+                  backgroundColor: ZAYMAX_DESIGN.colors.action,
+                  minHeight: 50,
+                  paddingHorizontal: 14,
+                  paddingVertical: 15,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.85 : 1,
+                })}
               >
                 <Text
-                  className="text-center text-background"
-                  style={ZAYMAX_DESIGN.typography.button}
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.button,
+                    color: ZAYMAX_DESIGN.colors.onAction,
+                    textAlign: "center",
+                  }}
                 >
                   {t("Fertig", "Done")}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             </View>
           ) : null}
         </ScrollView>
@@ -2645,7 +3317,7 @@ export default function ActiveWorkoutScreen() {
                 className="text-muted"
                 style={ZAYMAX_DESIGN.typography.eyebrow}
               >
-                {t("STORY-VORSCHAU", "STORY PREVIEW", "PODGLĄD RELACJI")}
+                {t("Story-Vorschau", "Story preview", "Podgląd relacji")}
               </Text>
               <View
                 style={{
@@ -2743,9 +3415,19 @@ export default function ActiveWorkoutScreen() {
   );
 }
 
-function formatVolume(volumeKg: number, unit: WeightUnit) {
+function displayVolume(volumeKg: number, unit: WeightUnit) {
   const value = unit === "lbs" ? volumeKg * 2.20462 : volumeKg;
-  return `${Number(value.toFixed(2))} ${unit}`;
+  return Number(value.toFixed(2));
+}
+
+function formatDisplayNumber(value: number, language: string) {
+  const locale =
+    language === "pl" ? "pl-PL" : language === "de" ? "de-DE" : "en-US";
+  return formatHistoryVolume(value, locale);
+}
+
+function formatVolume(volumeKg: number, unit: WeightUnit, language: string) {
+  return `${formatDisplayNumber(displayVolume(volumeKg, unit), language)} ${unit}`;
 }
 
 function SummaryMetric({
@@ -2755,6 +3437,9 @@ function SummaryMetric({
   wide = false,
   accent = false,
   secondary = false,
+  countTo,
+  formatCount,
+  animate = false,
 }: {
   label: string;
   value: string;
@@ -2762,8 +3447,16 @@ function SummaryMetric({
   wide?: boolean;
   accent?: boolean;
   secondary?: boolean;
+  /** Numeric target to count up to once; `value` is shown when it lands. */
+  countTo?: number;
+  formatCount?: (value: number) => string;
+  animate?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
+  const counting = animate && countTo !== undefined && formatCount !== undefined;
+  const count = useCountUp(countTo ?? 0, counting);
+  const shownValue =
+    counting && count < (countTo ?? 0) ? formatCount!(count) : value;
   return (
     <View
       testID="workout-summary-metric"
@@ -2806,8 +3499,9 @@ function SummaryMetric({
             color: colors.foreground,
             flexShrink: 1,
           }}
+          accessibilityLabel={counting ? `${label}: ${value}` : undefined}
         >
-          {value}
+          {shownValue}
         </Text>
         {accent ? <GoldAccent variant="dot" /> : null}
       </View>
@@ -2916,11 +3610,96 @@ function ConfettiPiece({
   );
 }
 
+function ExerciseStepButton({
+  direction,
+  disabled,
+  label,
+  onPress,
+  colors,
+}: {
+  direction: "previous" | "next";
+  disabled: boolean;
+  label: string;
+  onPress: () => void;
+  colors: any;
+}) {
+  return (
+    <MotionPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={() => {
+        hapticSelection();
+        onPress();
+      }}
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: ZAYMAX_DESIGN.radius.round,
+        borderCurve: "continuous",
+        opacity: disabled ? 0.2 : pressed ? 0.5 : 1,
+      })}
+    >
+      <IconSymbol
+        name={direction === "previous" ? "chevron.left" : "chevron.right"}
+        size={20}
+        color={colors.muted}
+      />
+    </MotionPressable>
+  );
+}
+
+function QuietAction({
+  testID,
+  label,
+  accessibilityLabel,
+  disabled = false,
+  onPress,
+  colors,
+}: {
+  testID?: string;
+  label: string;
+  accessibilityLabel?: string;
+  disabled?: boolean;
+  onPress: () => void;
+  colors: any;
+}) {
+  return (
+    <MotionPressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 44,
+        paddingHorizontal: 12,
+        justifyContent: "center",
+        opacity: disabled ? 0.3 : pressed ? 0.55 : 1,
+      })}
+    >
+      <Text
+        style={{
+          ...ZAYMAX_DESIGN.typography.caption,
+          color: colors.muted,
+        }}
+      >
+        {label}
+      </Text>
+    </MotionPressable>
+  );
+}
+
 function NumberField({
   stacked = false,
   fieldId,
   onInputFocusChange,
   label,
+  caption,
   value,
   integer = false,
   colors,
@@ -2931,7 +3710,10 @@ function NumberField({
   stacked?: boolean;
   fieldId: string;
   onInputFocusChange: (fieldId: string, focused: boolean) => void;
+  /** Full accessible name, e.g. "Gewicht (kg)". */
   label: string;
+  /** Short unit shown under the number, e.g. "kg". */
+  caption?: string;
   value: number;
   integer?: boolean;
   colors: any;
@@ -2967,6 +3749,48 @@ function NumberField({
     }
   }, [focused, formattedValue, displayedValue]);
 
+  const { reduceMotion } = useGlassPreferences();
+  const tickStyle = useValueTick(displayedValue, {
+    enabled: !focused && !reduceMotion,
+  });
+  const length = (draft || "0").length;
+  // Big when short (reps, "20"), stepping down so 7–8 character legacy
+  // weights like "22046,23" still fit a 360 px two-column layout.
+  const fontSize = length > 6 ? 24 : length > 4 ? 36 : length > 3 ? 48 : 60;
+
+  const stepButton = (kind: "decrease" | "increase") => (
+    <MotionPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label} ${
+        kind === "decrease" ? t("verringern", "decrease") : t("erhöhen", "increase")
+      }`}
+      hitSlop={4}
+      onPress={() => {
+        hapticSelection();
+        if (kind === "decrease") onDecrease?.();
+        else onIncrease?.();
+      }}
+      style={({ pressed }) => [
+        {
+          width: 44,
+          height: 44,
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: ZAYMAX_DESIGN.radius.round,
+          borderCurve: "continuous",
+          backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+          opacity: pressed ? 0.55 : 1,
+        },
+      ]}
+    >
+      <IconSymbol
+        name={kind === "decrease" ? "minus" : "plus"}
+        size={16}
+        color={colors.foreground}
+      />
+    </MotionPressable>
+  );
+
   return (
     <View
       testID="active-number-field"
@@ -2978,93 +3802,18 @@ function NumberField({
         width: stacked ? "100%" : undefined,
         minWidth: 0,
         flexShrink: 0,
+        alignItems: "center",
       }}
     >
-      <View
-        testID="active-number-controls"
-        style={{
-          marginBottom: 6,
-          minHeight: 26,
-          flexDirection: "column",
-          alignItems: "stretch",
-          gap: 6,
-        }}
-      >
-        <Text
-          style={{
-            fontSize: 11,
-            lineHeight: 15,
-            fontWeight: "500",
-            color: colors.muted,
-            flexShrink: 1,
-          }}
-        >
-          {label}
-        </Text>
-        {onDecrease && onIncrease ? (
-          <View
-            style={{
-              flexDirection: "row",
-              gap: 8,
-              flexShrink: 0,
-              alignSelf: "flex-end",
-            }}
-          >
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityLabel={`${label} ${t("verringern", "decrease")}`}
-              onPress={() => {
-                hapticSelection();
-                onDecrease();
-              }}
-              style={({ pressed }) => [
-                {
-                  width: 44,
-                  height: 44,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.55 : 1,
-                },
-              ]}
-            >
-              <IconSymbol name="minus" size={15} color={colors.foreground} />
-            </MotionPressable>
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityLabel={`${label} ${t("erhöhen", "increase")}`}
-              onPress={() => {
-                hapticSelection();
-                onIncrease();
-              }}
-              style={({ pressed }) => [
-                {
-                  width: 44,
-                  height: 44,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.55 : 1,
-                },
-              ]}
-            >
-              <IconSymbol name="plus" size={15} color={colors.foreground} />
-            </MotionPressable>
-          </View>
-        ) : null}
-      </View>
+      <Animated.View style={[{ width: "100%" }, tickStyle]}>
       <TextInput
         accessibilityLabel={label}
         value={draft}
+        placeholder="0"
+        placeholderTextColor={colors.muted}
         selectTextOnFocus
         maxLength={integer ? 3 : 8}
-        maxFontSizeMultiplier={1.6}
+        maxFontSizeMultiplier={1.3}
         keyboardType={integer ? "number-pad" : "decimal-pad"}
         onFocus={() => {
           setFocused(true);
@@ -3103,21 +3852,143 @@ function NumberField({
           }
         }}
         style={{
-          minHeight: 58,
+          width: "100%",
+          minHeight: 72,
+          paddingVertical: 4,
           borderRadius: ZAYMAX_DESIGN.radius.input,
           borderCurve: "continuous",
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: colors.border,
-          backgroundColor: colors.surface,
-          paddingHorizontal: 10,
-          paddingVertical: 12,
+          backgroundColor: focused
+            ? ZAYMAX_DESIGN.colors.surfaceRaised
+            : "transparent",
           textAlign: "center",
           color: colors.foreground,
-          fontSize: !stacked && draft.length > 6 ? 18 : 24,
+          fontSize,
           fontWeight: "600",
+          letterSpacing: -1,
           fontVariant: ["tabular-nums"],
         }}
       />
+      </Animated.View>
+      {caption ? (
+        <Text
+          style={{
+            ...ZAYMAX_DESIGN.typography.caption,
+            color: colors.muted,
+            marginTop: 2,
+          }}
+        >
+          {caption}
+        </Text>
+      ) : null}
+      {onDecrease && onIncrease ? (
+        <View
+          testID="active-number-controls"
+          style={{ marginTop: 10, flexDirection: "row", gap: 12 }}
+        >
+          {stepButton("decrease")}
+          {stepButton("increase")}
+        </View>
+      ) : null}
     </View>
+  );
+}
+
+function ChipPop({
+  done,
+  reduceMotion,
+  children,
+}: {
+  done: boolean;
+  reduceMotion: boolean;
+  children: ReactNode;
+}) {
+  const style = usePop(done, !reduceMotion);
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+/**
+ * Quiet progressive-overload hint next to "Last time". A tap applies the
+ * weight to the open sets; it then settles into a muted confirmation.
+ */
+function WeightSuggestionChip({
+  testID,
+  label,
+  accessibilityLabel,
+  accessibilityHint,
+  applied,
+  reduceMotion,
+  onPress,
+}: {
+  testID: string;
+  label: string;
+  accessibilityLabel: string;
+  accessibilityHint: string;
+  applied: boolean;
+  reduceMotion: boolean;
+  onPress?: () => void;
+}) {
+  const popStyle = usePop(applied, !reduceMotion);
+  return (
+    <MotionPressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={applied ? undefined : accessibilityHint}
+      accessibilityState={{ disabled: applied }}
+      disabled={applied}
+      hitSlop={6}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 38,
+        paddingHorizontal: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: ZAYMAX_DESIGN.radius.round,
+        borderCurve: "continuous",
+        backgroundColor: applied
+          ? "transparent"
+          : ZAYMAX_DESIGN.colors.accentSoft,
+        opacity: pressed ? 0.65 : 1,
+      })}
+    >
+      <Animated.View
+        style={[
+          { flexDirection: "row", alignItems: "center", gap: 6 },
+          popStyle,
+        ]}
+      >
+        {applied ? (
+          <Text
+            style={{
+              ...ZAYMAX_DESIGN.typography.caption,
+              fontWeight: "700",
+              color: ZAYMAX_DESIGN.colors.accent,
+            }}
+          >
+            ✓
+          </Text>
+        ) : (
+          <IconSymbol
+            name="arrow.up"
+            size={14}
+            color={ZAYMAX_DESIGN.colors.accent}
+          />
+        )}
+        <Text
+          style={{
+            ...ZAYMAX_DESIGN.typography.caption,
+            fontWeight: "600",
+            fontVariant: ["tabular-nums"],
+            color: applied
+              ? ZAYMAX_DESIGN.colors.muted
+              : ZAYMAX_DESIGN.colors.accent,
+            flexShrink: 1,
+          }}
+        >
+          {label}
+        </Text>
+      </Animated.View>
+    </MotionPressable>
   );
 }

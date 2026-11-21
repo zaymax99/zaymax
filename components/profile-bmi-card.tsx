@@ -40,8 +40,8 @@ import {
 
 const BMI_COLORS: Record<BmiLevel, string> = {
   low: "#5FA8FF",
-  healthy: "#4DD27D",
-  elevated: "#F2B84B",
+  healthy: "#E8C46C",
+  elevated: "#F28A4B",
   high: "#F06D75",
 };
 
@@ -195,7 +195,7 @@ export function ProfileBmiCard() {
                 ...ZAYMAX_DESIGN.typography.eyebrow,
               }}
             >
-              {t("KÖRPER & BMI", "BODY & BMI")}
+              {t("Körper und BMI", "Body and BMI")}
             </Text>
             <Text
               style={{
@@ -399,7 +399,7 @@ export function ProfileBmiCard() {
       <Modal
         visible={editVisible}
         transparent
-        animationType={reduceMotion ? "none" : "fade"}
+        animationType={reduceMotion || Platform.OS === "web" ? "none" : "fade"}
         onRequestClose={closeEditor}
       >
         <View
@@ -451,7 +451,7 @@ export function ProfileBmiCard() {
                     ...ZAYMAX_DESIGN.typography.eyebrow,
                   }}
                 >
-                  {t("DEIN PROFIL", "YOUR PROFILE")}
+                  {t("Dein Profil", "Your profile")}
                 </Text>
                 <Text
                   style={{

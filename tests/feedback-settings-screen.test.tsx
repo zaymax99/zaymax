@@ -104,6 +104,9 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 vi.mock("@/components/glass-material", () => ({
   GlassMaterial: () => null,
 }));
+vi.mock("@/components/app-icon-picker", () => ({
+  AppIconPicker: "AppIconPicker",
+}));
 vi.mock("@/components/glass-button", async () => ({
   GlassButton: (await import("react-native")).Pressable,
 }));

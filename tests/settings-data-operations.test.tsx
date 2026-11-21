@@ -58,6 +58,9 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 vi.mock("@/components/glass-material", () => ({
   GlassMaterial: "GlassMaterial",
 }));
+vi.mock("@/components/app-icon-picker", () => ({
+  AppIconPicker: "AppIconPicker",
+}));
 vi.mock("@/components/glass-button", () => ({ GlassButton: "GlassButton" }));
 vi.mock("@/components/gold-accent", () => ({ GoldAccent: "GoldAccent" }));
 vi.mock("@/components/screen-container", () => ({

@@ -2,3 +2,7 @@
 "widget.description" = "Zeigt deine ausgewählte Tagebuchnotiz auf dem Sperrbildschirm.";
 "widget.preview.note" = "Nächstes Training: ruhig und sauber ausführen.";
 "widget.empty" = "Notiz in Zaymax auswählen";
+"activity.set" = "Satz";
+"activity.rest" = "Pause";
+"activity.rest.done" = "Pause vorbei";
+"activity.paused" = "pausiert";

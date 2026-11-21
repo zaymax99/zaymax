@@ -97,5 +97,6 @@ struct ZaymaxPinnedNoteWidget: Widget {
 struct ZaymaxNoteWidgetBundle: WidgetBundle {
     var body: some Widget {
         ZaymaxPinnedNoteWidget()
+        ZaymaxWorkoutLiveActivity()
     }
 }

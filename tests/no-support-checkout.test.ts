@@ -8,12 +8,16 @@ const read = (file: string) =>
 describe("removal of the optional payment feature", () => {
   it("keeps the website, history and settings without a support button", () => {
     const home = read("app/(tabs)/index.tsx");
-    expect(home).toContain("<WebsiteShimmer");
-    expect(read("components/website-shimmer.tsx")).toContain(
-      'testID="home-website-watermark"',
+    // The website moved off Home in the Fokus redesign; it stays reachable
+    // from the privacy screen.
+    expect(home).not.toContain("<WebsiteShimmer");
+    const privacy = read("app/privacy.tsx");
+    expect(privacy).toContain('Linking.openURL("https://zaymax.net")');
+    expect(privacy).not.toMatch(/buy\.stripe\.com/);
+    expect(home).toContain('testID="home-history-link"');
+    expect(home).toContain(
+      'accessibilityLabel={t("Historie öffnen", "Open history")}',
     );
-    expect(read("components/website-shimmer.tsx")).toContain("zaymax.net");
-    expect(home).toContain('label={t("Historie öffnen", "Open history")}');
     expect(home).toContain(
       'label={t("Einstellungen öffnen", "Open settings")}',
     );

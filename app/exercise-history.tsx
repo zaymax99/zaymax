@@ -9,9 +9,11 @@ import {
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 
-import { GlassMaterial } from "@/components/glass-material";
+import {
+  ExerciseSparkline,
+  exerciseTrendLabel,
+} from "@/components/exercise-sparkline";
 import { GlassButton } from "@/components/glass-button";
-import { GoldAccent } from "@/components/gold-accent";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
@@ -28,8 +30,10 @@ import {
 import { useColors } from "@/hooks/use-colors";
 import { hapticTap } from "@/lib/haptics";
 import { useLanguage, type AppLanguage } from "@/lib/i18n";
+import { describeExerciseTrend, topSetWeightKg } from "@/lib/exercise-progress";
 
-const PROGRESS_GOLD = ZAYMAX_DESIGN.colors.gold;
+const { colors: palette, radius, spacing, typography } = ZAYMAX_DESIGN;
+const PROGRESS_GOLD = palette.accent;
 
 type ExerciseSession = {
   id: string;
@@ -158,13 +162,34 @@ export default function ExerciseHistoryScreen() {
     [performedSessions],
   );
 
+  // Working-weight curve (top set per session), oldest to newest.
+  const progressWeights = useMemo(
+    () =>
+      performedSessions
+        .slice(0, 8)
+        .map((session) => topSetWeightKg(session.exercise))
+        .filter((weight): weight is number => weight !== undefined)
+        .reverse(),
+    [performedSessions],
+  );
+  const trendLabel = exerciseTrendLabel(progressWeights, weightUnit, t);
+  const trendUp = (describeExerciseTrend(progressWeights)?.changeKg ?? 0) > 0;
+
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 38 }}
+        contentContainerStyle={{ paddingBottom: 40 }}
       >
-        <View className="flex-row items-center pt-3 pb-7">
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            paddingTop: 12,
+            paddingBottom: 20,
+          }}
+        >
           <GlassButton
             accessibilityRole="button"
             accessibilityLabel={t("Zurück", "Back")}
@@ -172,7 +197,6 @@ export default function ExerciseHistoryScreen() {
               hapticTap();
               router.back();
             }}
-            style={{ marginRight: 8 }}
             surfaceStyle={{
               width: 44,
               height: 44,
@@ -187,79 +211,111 @@ export default function ExerciseHistoryScreen() {
               style={{ transform: [{ rotate: "180deg" }] }}
             />
           </GlassButton>
-          <View className="flex-1">
-            <View
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-            >
-              <GoldAccent />
-              <Text
-                className="text-muted"
-                style={{ ...ZAYMAX_DESIGN.typography.eyebrow, flexShrink: 1 }}
-              >
-                {t("ÜBUNGSFORTSCHRITT", "EXERCISE PROGRESS")}
-              </Text>
-            </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ ...typography.caption, color: colors.muted }}>
+              {t("Übungsfortschritt", "Exercise progress")}
+            </Text>
             <Text
-              className="mt-1 text-foreground"
-              style={ZAYMAX_DESIGN.typography.pageTitle}
+              accessibilityRole="header"
+              style={{
+                ...typography.pageTitle,
+                color: colors.foreground,
+                marginTop: 2,
+              }}
             >
               {name}
             </Text>
           </View>
         </View>
 
-        <View className="flex-row flex-wrap gap-2">
-          <StatCard
-            label={t("Bestes Gewicht", "Best weight")}
-            value={
-              stats.bestWeightKg
-                ? displayWeight(stats.bestWeightKg, weightUnit)
-                : "—"
-            }
-            colors={colors}
-          />
-          <StatCard
-            label={t("Beste Wiederholungen", "Best repetitions")}
-            value={stats.bestReps ? String(stats.bestReps) : "—"}
-            colors={colors}
-          />
-          <StatCard
-            label={t("Einheiten", "Sessions")}
-            value={String(performedSessions.length)}
-            colors={colors}
-          />
-          <StatCard
-            label={t("Gesamtvolumen", "Total volume")}
-            value={
-              stats.totalVolumeKg
-                ? displayWeight(stats.totalVolumeKg, weightUnit)
-                : `0 ${weightUnit}`
-            }
-            colors={colors}
-          />
+        <View
+          style={{
+            borderRadius: radius.hero,
+            borderCurve: "continuous",
+            backgroundColor: palette.surface,
+            padding: 20,
+          }}
+        >
+          {trendLabel ? (
+            <View
+              testID="exercise-progress-trend"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                marginBottom: 18,
+              }}
+            >
+              <Text
+                style={{
+                  ...typography.body,
+                  fontWeight: "600",
+                  color: trendUp ? palette.accent : colors.foreground,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                {trendLabel}
+              </Text>
+              <ExerciseSparkline
+                testID="exercise-progress-sparkline"
+                values={progressWeights}
+                accessibilityLabel={trendLabel}
+                width={84}
+                height={30}
+              />
+            </View>
+          ) : null}
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              columnGap: 8,
+              rowGap: 16,
+            }}
+          >
+            <StatCard
+              label={t("Bestes Gewicht", "Best weight")}
+              value={
+                stats.bestWeightKg
+                  ? displayWeight(stats.bestWeightKg, weightUnit)
+                  : "—"
+              }
+              colors={colors}
+            />
+            <StatCard
+              label={t("Beste Wiederholungen", "Best repetitions")}
+              value={stats.bestReps ? String(stats.bestReps) : "—"}
+              colors={colors}
+            />
+            <StatCard
+              label={t("Einheiten", "Sessions")}
+              value={String(performedSessions.length)}
+              colors={colors}
+            />
+            <StatCard
+              label={t("Gesamtvolumen", "Total volume")}
+              value={
+                stats.totalVolumeKg
+                  ? displayWeight(stats.totalVolumeKg, weightUnit)
+                  : `0 ${weightUnit}`
+              }
+              colors={colors}
+            />
+          </View>
         </View>
 
         <View
-          className="mt-4 bg-surface"
           style={{
-            position: "relative",
-            overflow: "hidden",
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: colors.border,
-            borderRadius: ZAYMAX_DESIGN.radius.card,
+            marginTop: 12,
+            borderRadius: radius.card,
             borderCurve: "continuous",
-            backgroundColor: "transparent",
-            padding: ZAYMAX_DESIGN.spacing.card,
-            ...ZAYMAX_DESIGN.shadow,
+            backgroundColor: palette.surface,
+            padding: spacing.card,
           }}
         >
-          <GlassMaterial intensity={26} />
-          <Text className="text-muted" style={ZAYMAX_DESIGN.typography.eyebrow}>
-            {t("ENTWICKLUNG", "DEVELOPMENT")}
-          </Text>
           <Text
-            className="mt-2 text-foreground"
-            style={ZAYMAX_DESIGN.typography.sectionTitle}
+            style={{ ...typography.sectionTitle, color: colors.foreground }}
           >
             {chartUsesVolume
               ? t("Trainingsvolumen", "Training volume")
@@ -272,8 +328,7 @@ export default function ExerciseHistoryScreen() {
           />
           <Text
             testID="exercise-chart-caption"
-            className="mt-2 text-muted"
-            style={ZAYMAX_DESIGN.typography.caption}
+            style={{ ...typography.caption, color: colors.muted, marginTop: 6 }}
           >
             {chartSessions.length === 0
               ? t("Noch keine Einheit", "No sessions yet", "Brak jednostek")
@@ -288,8 +343,12 @@ export default function ExerciseHistoryScreen() {
         </View>
 
         <Text
-          className="mt-8 text-foreground"
-          style={ZAYMAX_DESIGN.typography.sectionTitle}
+          style={{
+            ...typography.sectionTitle,
+            color: colors.foreground,
+            marginTop: 28,
+            marginBottom: 10,
+          }}
         >
           {t("Letzte Einheiten", "Recent sessions")}
         </Text>
@@ -297,33 +356,43 @@ export default function ExerciseHistoryScreen() {
           sessions.map((session) => (
             <View
               key={session.id}
-              className="mt-3 bg-surface p-4"
               style={{
-                position: "relative",
-                overflow: "hidden",
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.border,
-                borderRadius: ZAYMAX_DESIGN.radius.card,
+                marginBottom: 10,
+                borderRadius: radius.card,
                 borderCurve: "continuous",
-                backgroundColor: "transparent",
+                backgroundColor: palette.surface,
+                paddingHorizontal: 18,
+                paddingVertical: 16,
               }}
             >
-              <GlassMaterial intensity={22} />
               <View
-                className="flex-row items-start justify-between"
-                style={{ flexWrap: "wrap", columnGap: 8, rowGap: 6 }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  columnGap: 8,
+                  rowGap: 4,
+                }}
               >
                 <View style={{ flexBasis: 160, flexGrow: 1, flexShrink: 1 }}>
                   <Text
                     testID="exercise-session-date"
-                    className="text-foreground"
-                    style={{ fontSize: 18, lineHeight: 25, fontWeight: "600" }}
+                    style={{
+                      fontSize: 18,
+                      lineHeight: 24,
+                      fontWeight: "600",
+                      color: colors.foreground,
+                    }}
                   >
                     {formatDateTime(session.completedAt, locale)}
                   </Text>
                   <Text
-                    className="mt-1 text-muted"
-                    style={ZAYMAX_DESIGN.typography.caption}
+                    style={{
+                      ...typography.caption,
+                      color: colors.muted,
+                      marginTop: 2,
+                    }}
                   >
                     {session.effort
                       ? `${t("Gefühl", "Feeling")} · ${effortLabel(session.effort, language)}`
@@ -331,9 +400,9 @@ export default function ExerciseHistoryScreen() {
                   </Text>
                 </View>
                 <Text
-                  className="text-muted"
                   style={{
-                    ...ZAYMAX_DESIGN.typography.caption,
+                    ...typography.caption,
+                    color: colors.muted,
                     flexShrink: 1,
                     maxWidth: "100%",
                     paddingTop: 3,
@@ -348,69 +417,88 @@ export default function ExerciseHistoryScreen() {
                       }`}
                 </Text>
               </View>
-              <View
-                className="mt-3 gap-2"
-                style={{
-                  display: session.exercise.skipped ? "none" : "flex",
-                }}
-              >
-                {session.exercise.sets.map((set) => (
-                  <View
-                    key={set.setNumber}
-                    className="flex-row items-center justify-between border-t border-border pt-2"
-                  >
-                    <Text
-                      className="text-sm text-muted"
-                      style={{ marginRight: 8 }}
-                    >
-                      {t("Satz", "Set")} {set.setNumber}
-                    </Text>
+              {session.exercise.skipped ? null : (
+                <View style={{ marginTop: 10 }}>
+                  {session.exercise.sets.map((set) => (
                     <View
-                      style={{ alignItems: "flex-end", flex: 1, minWidth: 0 }}
+                      key={set.setNumber}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: colors.border,
+                        paddingVertical: 8,
+                      }}
                     >
                       <Text
-                        className="text-sm font-bold text-foreground"
-                        style={{ textAlign: "right" }}
+                        style={{
+                          ...typography.caption,
+                          color: colors.muted,
+                          marginRight: 8,
+                        }}
                       >
-                        {set.reps} {t("Wdh.", "reps")} ·{" "}
-                        {set.weightKg
-                          ? displayWeight(set.weightKg, weightUnit)
-                          : t("ohne Gewicht", "no weight")}
+                        {t("Satz", "Set")} {set.setNumber}
                       </Text>
-                      {set.repsPersonalBest || set.weightPersonalBest ? (
+                      <View
+                        style={{ alignItems: "flex-end", flex: 1, minWidth: 0 }}
+                      >
                         <Text
                           style={{
-                            marginTop: 3,
-                            color: PROGRESS_GOLD,
-                            fontSize: 11,
-                            lineHeight: 16,
+                            ...typography.body,
                             fontWeight: "600",
+                            fontVariant: ["tabular-nums"],
+                            color: colors.foreground,
                             textAlign: "right",
                           }}
                         >
-                          {t("PERSÖNLICHE BESTLEISTUNG", "PERSONAL BEST")}
+                          {set.reps} {t("Wdh.", "reps")} ·{" "}
+                          {set.weightKg
+                            ? displayWeight(set.weightKg, weightUnit)
+                            : t("ohne Gewicht", "no weight")}
                         </Text>
-                      ) : null}
+                        {set.repsPersonalBest || set.weightPersonalBest ? (
+                          <Text
+                            style={{
+                              marginTop: 2,
+                              color: PROGRESS_GOLD,
+                              fontSize: 12,
+                              lineHeight: 16,
+                              fontWeight: "600",
+                              textAlign: "right",
+                            }}
+                          >
+                            {t("Persönliche Bestleistung", "Personal best")}
+                          </Text>
+                        ) : null}
+                      </View>
                     </View>
-                  </View>
-                ))}
-              </View>
+                  ))}
+                </View>
+              )}
             </View>
           ))
         ) : (
           <View
-            className="mt-3 border border-border"
             style={{
-              borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderRadius: radius.card,
               borderCurve: "continuous",
-              backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-              padding: ZAYMAX_DESIGN.spacing.card,
+              backgroundColor: palette.surface,
+              padding: spacing.card,
             }}
           >
-            <Text className="font-semibold text-foreground">
+            <Text
+              style={{
+                ...typography.body,
+                fontWeight: "600",
+                color: colors.foreground,
+              }}
+            >
               {t("Noch keine Daten", "No data yet")}
             </Text>
-            <Text className="mt-2 text-sm leading-5 text-muted">
+            <Text
+              style={{ ...typography.body, color: colors.muted, marginTop: 4 }}
+            >
               {t(
                 "Schließe ein Training mit dieser Übung ab, um ihre Entwicklung zu sehen.",
                 "Finish a workout with this exercise to see its development.",
@@ -441,28 +529,18 @@ function StatCard({
         flexGrow: 1,
         minWidth: 0,
         maxWidth: "100%",
-        borderRadius: ZAYMAX_DESIGN.radius.nested,
-        borderCurve: "continuous",
-        backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-        padding: 14,
       }}
     >
-      <Text
-        style={{
-          fontSize: 13,
-          fontWeight: "500",
-          lineHeight: 19,
-          color: colors.muted,
-        }}
-      >
+      <Text style={{ ...typography.caption, color: colors.muted }}>
         {label}
       </Text>
       <Text
         style={{
-          marginTop: 7,
-          fontSize: 20,
-          lineHeight: 27,
+          marginTop: 2,
+          fontSize: 22,
+          lineHeight: 28,
           fontWeight: "600",
+          letterSpacing: -0.4,
           fontVariant: ["tabular-nums"],
           color: colors.foreground,
         }}
@@ -497,15 +575,16 @@ function ProgressChart({
     values.length > 1
       ? (width - horizontalPadding * 2) / (values.length - 1)
       : 0;
+  const pointY = (value: number) =>
+    height - verticalPadding - (value / max) * (height - verticalPadding * 2);
   const points = values
     .map(
-      (value, index) =>
-        `${horizontalPadding + index * step},${height - verticalPadding - (value / max) * (height - verticalPadding * 2)}`,
+      (value, index) => `${horizontalPadding + index * step},${pointY(value)}`,
     )
     .join(" ");
 
   return (
-    <View style={{ marginTop: 14, height: 126, overflow: "hidden" }}>
+    <View style={{ marginTop: 12, height: 126, overflow: "hidden" }}>
       <Svg width="100%" height="126" viewBox={`0 0 ${width} 126`}>
         {[24, 59, 94].map((y) => (
           <Line
@@ -523,28 +602,22 @@ function ProgressChart({
             points={points}
             fill="none"
             stroke={colors.foreground}
-            strokeWidth="2.5"
-            strokeOpacity={0.45}
+            strokeWidth="2"
+            strokeOpacity={0.4}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
         ) : null}
         {values.map((value, index) => {
-          const x = horizontalPadding + index * step;
-          const y =
-            height -
-            verticalPadding -
-            (value / max) * (height - verticalPadding * 2);
+          const latest = index === values.length - 1;
           return (
             <Circle
               key={`${value}-${index}`}
-              cx={x}
-              cy={y}
-              r={index === values.length - 1 ? 4.5 : 3}
-              fill={
-                index === values.length - 1 ? colors.foreground : colors.muted
-              }
-              fillOpacity={index === values.length - 1 ? 1 : 0.55}
+              cx={horizontalPadding + index * step}
+              cy={pointY(value)}
+              r={latest ? 4.5 : 3}
+              fill={latest ? colors.foreground : colors.muted}
+              fillOpacity={latest ? 1 : 0.55}
             />
           );
         })}

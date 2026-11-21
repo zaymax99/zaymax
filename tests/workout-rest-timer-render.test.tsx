@@ -21,6 +21,14 @@ function flatten(style: unknown): Record<string, unknown> {
     ? (style as Record<string, unknown>)
     : {};
 }
+vi.mock("@/components/motion-presets", () => ({
+  easeOut: () => undefined,
+  slideIn: () => undefined,
+  softFadeIn: () => undefined,
+  popIn: () => undefined,
+  useValueTick: () => ({}),
+  usePop: () => ({}),
+}));
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
   const native = (kind: string, tag: string) => (props: Props) => {
@@ -44,6 +52,18 @@ vi.mock("react-native", async () => {
     StyleSheet: { hairlineWidth: 0.5, create: (styles: unknown) => styles },
   };
 });
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return {
+    default: { View },
+    Easing: { linear: "linear" },
+    useSharedValue: (value: unknown) => ({ value }),
+    useAnimatedStyle: () => ({}),
+    withRepeat: (value: unknown) => value,
+    withSequence: (...values: unknown[]) => values[values.length - 1],
+    withTiming: (value: unknown) => value,
+  };
+});
 vi.mock("@/components/liquid-glass-surface", async () => ({
   LiquidGlassSurface: (await import("react-native")).View,
 }));
@@ -51,6 +71,9 @@ vi.mock("@/components/motion-pressable", async () => ({
   MotionPressable: (await import("react-native")).Pressable,
 }));
 vi.mock("@/components/gold-accent", () => ({ GoldAccent: () => null }));
+vi.mock("@/lib/glass-preferences", () => ({
+  useGlassPreferences: () => ({ reduceMotion: true }),
+}));
 vi.mock("@/components/ui/icon-symbol", () => ({ IconSymbol: () => null }));
 vi.mock(
   "@/constants/zaymax-design",

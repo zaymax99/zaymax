@@ -129,12 +129,36 @@ describe("native glass reflection alpha parity", () => {
   });
 
   it("never sends an opaque silver hotspot to the real native gradient extractor", () => {
+    // The Fokus tokens retire reflections: the default renders fully clear.
     const gradient = renderReflection();
     const alpha = nativeAlphas(gradient);
     expect(alpha.length).toBeGreaterThanOrEqual(2);
-    expect(Math.max(...alpha)).toBeGreaterThan(0);
-    expect(Math.max(...alpha)).toBeLessThanOrEqual(0.06 + 1 / 255);
-    expect(alpha.at(-1)).toBe(0);
+    expect(ZAYMAX_DESIGN.glass.reflectionOpacity).toBe(0);
+    expect(Math.max(...alpha)).toBe(0);
+    // A caller-supplied highlight is capped by the retired token, too.
+    runtime.gradients.length = 0;
+    renderToStaticMarkup(
+      React.createElement(GlassReflection, { opacity: 0.6 }),
+    );
+    const custom = nativeAlphas(runtime.gradients[0]);
+    expect(Math.max(...custom)).toBeLessThanOrEqual(
+      ZAYMAX_DESIGN.glass.reflectionOpacity + 1 / 255,
+    );
+    expect(custom.at(-1)).toBe(0);
+  });
+
+  it("keeps content cards flat and reserves blur for floating controls", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const read = (file: string) =>
+      readFileSync(`${process.cwd()}/${file}`, "utf8");
+    // Content cards stay flat (Apple keeps glass off the content layer).
+    const material = read("components/glass-material.tsx");
+    expect(material).not.toContain("GlassReflection");
+    expect(material).not.toContain("BlurView");
+    // Floating controls use frosted glass without the old hotspot gradient.
+    const controls = read("components/liquid-glass-surface.tsx");
+    expect(controls).not.toContain("GlassReflection");
+    expect(controls).toContain("<BlurView");
   });
 
   it("uses explicit stop opacity and opaque color so native and browser alpha agree", () => {

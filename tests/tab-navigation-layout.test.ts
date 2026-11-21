@@ -40,7 +40,9 @@ describe("tab navigation layout", () => {
     expect(layoutSource).not.toContain("<BlurView");
     expect(layoutSource).toContain("styles.selectionPill");
     expect(layoutSource).toContain("getTabSelectionLayout({");
-    expect(layoutSource).toContain("withTiming(selection.translateX");
+    expect(layoutSource).toContain(
+      "withSpring(selection.translateX, ZAYMAX_DESIGN.motion.spring)",
+    );
     expect(layoutSource).toContain("reduceMotion || resized");
     expect(layoutSource).not.toContain("styles.tabButtonFocused");
     expect(layoutSource).not.toContain("iconFrameFocused");
@@ -72,15 +74,20 @@ describe("tab navigation layout", () => {
     expect(layoutSource).toContain("!focused && !event.defaultPrevented");
   });
 
-  it("uses the shared ZAYMAX wordmark on every main tab", () => {
-    for (const filename of ["index.tsx", "reminders.tsx"]) {
-      const source = readProjectFile("app", "(tabs)", filename);
-      expect(source).toContain("ZaymaxWordmark");
-    }
+  it("uses calm caption + title headers on Journal and Home", () => {
+    // Fokus Journal: date caption and a "Tagebuch" page title, no logo.
+    const journal = readProjectFile("app", "(tabs)", "reminders.tsx");
+    expect(journal).not.toContain("ZaymaxWordmark");
+    expect(journal).not.toContain("ZaymaxWatermark");
+    expect(journal).toContain('testID="journal-header"');
+    expect(journal).toContain('t("Tagebuch", "Journal", "Dziennik")');
 
-    expect(readProjectFile("app", "(tabs)", "reminders.tsx")).not.toContain(
-      "ZaymaxWatermark",
-    );
+    // Fokus Home: small greeting and a "Heute" page title instead of the logo.
+    const home = readProjectFile("app", "(tabs)", "index.tsx");
+    expect(home).not.toContain("ZaymaxWordmark");
+    expect(home).not.toContain("ZaymaxWatermark");
+    expect(home).toContain('testID="home-greeting"');
+    expect(home).toContain('t("Heute", "Today", "Dzisiaj")');
   });
 
   it("keeps Today and Journal as the only tabs and history accessible from Home", () => {

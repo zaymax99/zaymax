@@ -11,13 +11,13 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GlassMaterial } from "@/components/glass-material";
 import { Alert } from "@/lib/app-alert";
-import { GoldAccent } from "@/components/gold-accent";
 import { GlassButton } from "@/components/glass-button";
 import { MotionPressable } from "@/components/motion-pressable";
+import { softFadeIn } from "@/components/motion-presets";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
@@ -71,6 +71,7 @@ export default function WorkoutEditorScreen() {
   const { language, t } = useLanguage();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
   const isNew = id === "new";
   const [title, setTitle, titleRef] = useEditorDraft(
     t("Mein Workout", "My Workout"),
@@ -304,7 +305,9 @@ export default function WorkoutEditorScreen() {
   if (!loaded)
     return (
       <ScreenContainer className="items-center justify-center">
-        <Text className="text-muted">
+        <Text
+          style={{ ...ZAYMAX_DESIGN.typography.body, color: colors.muted }}
+        >
           {t("Workout wird geladen …", "Loading workout …")}
         </Text>
       </ScreenContainer>
@@ -317,7 +320,15 @@ export default function WorkoutEditorScreen() {
           size={32}
           color={colors.muted}
         />
-        <Text className="mt-4 text-center text-2xl font-semibold text-foreground">
+        <Text
+          accessibilityRole="header"
+          style={{
+            ...ZAYMAX_DESIGN.typography.sectionTitle,
+            marginTop: 16,
+            color: colors.foreground,
+            textAlign: "center",
+          }}
+        >
           {loadIssue === "missing"
             ? t(
                 "Workout nicht gefunden",
@@ -330,34 +341,49 @@ export default function WorkoutEditorScreen() {
                 "Nie udało się wczytać treningu",
               )}
         </Text>
-        <Text className="mt-2 text-center text-sm leading-5 text-muted">
+        <Text
+          style={{
+            ...ZAYMAX_DESIGN.typography.body,
+            marginTop: 8,
+            color: colors.muted,
+            textAlign: "center",
+          }}
+        >
           {t(
             "Kehre zur Startseite zurück und öffne das Workout erneut.",
             "Return to the home screen and open the workout again.",
             "Wróć do ekranu głównego i ponownie otwórz trening.",
           )}
         </Text>
-        <Pressable
+        <MotionPressable
+          pressFeel="emphasis"
+          accessibilityRole="button"
           onPress={() => {
             hapticTap();
             router.replace("/");
           }}
           style={({ pressed }) => ({
-            marginTop: 20,
+            marginTop: 24,
             minWidth: 190,
+            minHeight: 52,
             alignItems: "center",
+            justifyContent: "center",
             borderRadius: ZAYMAX_DESIGN.radius.round,
             borderCurve: "continuous",
             backgroundColor: ZAYMAX_DESIGN.colors.action,
-            paddingVertical: 14,
             paddingHorizontal: 20,
-            opacity: pressed ? 0.75 : 1,
+            opacity: pressed ? 0.82 : 1,
           })}
         >
-          <Text className="font-semibold text-background">
+          <Text
+            style={{
+              ...ZAYMAX_DESIGN.typography.button,
+              color: ZAYMAX_DESIGN.colors.onAction,
+            }}
+          >
             {t("Zur Startseite", "Go to home", "Wróć do strony głównej")}
           </Text>
-        </Pressable>
+        </MotionPressable>
       </ScreenContainer>
     );
   return (
@@ -374,9 +400,17 @@ export default function WorkoutEditorScreen() {
           // KeyboardAvoidingView already reserves the keyboard's height.
           automaticallyAdjustKeyboardInsets={false}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 40 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
         >
-          <View className="flex-row items-center pt-3 pb-6">
+          <View
+            style={{
+              paddingTop: 12,
+              paddingBottom: 16,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
             <GlassButton
               accessibilityRole="button"
               accessibilityLabel={t("Zurück", "Back")}
@@ -384,7 +418,6 @@ export default function WorkoutEditorScreen() {
                 hapticTap();
                 router.back();
               }}
-              style={{ marginRight: 8 }}
               surfaceStyle={{
                 width: 44,
                 height: 44,
@@ -393,59 +426,41 @@ export default function WorkoutEditorScreen() {
               }}
             >
               <IconSymbol
-                name="chevron.right"
-                size={22}
+                name="chevron.left"
+                size={20}
                 color={colors.foreground}
-                style={{ transform: [{ rotate: "180deg" }] }}
               />
             </GlassButton>
-            <View className="flex-1">
-              <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                <Text
-                  className="text-muted"
-                  style={{ ...ZAYMAX_DESIGN.typography.eyebrow, flexShrink: 1 }}
-                >
-                  {t("WORKOUT-EDITOR", "WORKOUT BUILDER")}
-                </Text>
-                <GoldAccent />
-              </View>
-              <Text
-                className="mt-1 text-foreground"
-                style={ZAYMAX_DESIGN.typography.pageTitle}
-              >
-                {isNew
-                  ? t("Neues Workout", "New workout")
-                  : t("Workout bearbeiten", "Edit workout")}
-              </Text>
-            </View>
+            <Text
+              accessibilityRole="header"
+              style={{
+                ...ZAYMAX_DESIGN.typography.pageTitle,
+                flex: 1,
+                minWidth: 0,
+                color: colors.foreground,
+              }}
+            >
+              {isNew
+                ? t("Neues Workout", "New workout")
+                : t("Workout bearbeiten", "Edit workout")}
+            </Text>
           </View>
           <Animated.View
-            entering={
-              reduceMotion
-                ? undefined
-                : FadeIn.duration(ZAYMAX_DESIGN.motion.quick)
-            }
-            className="bg-surface"
+            entering={softFadeIn(reduceMotion)}
             style={{
-              position: "relative",
-              overflow: "hidden",
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: colors.border,
               borderRadius: ZAYMAX_DESIGN.radius.card,
               borderCurve: "continuous",
-              backgroundColor: "transparent",
-              padding: ZAYMAX_DESIGN.spacing.card,
-              ...ZAYMAX_DESIGN.shadow,
+              backgroundColor: ZAYMAX_DESIGN.colors.surface,
+              padding: 16,
             }}
           >
-            <GlassMaterial intensity={26} />
             <Text
-              className="text-muted"
-              style={ZAYMAX_DESIGN.typography.eyebrow}
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                color: colors.muted,
+              }}
             >
-              {t("Name", "Name")}
+              {t("Name", "Name", "Nazwa")}
             </Text>
             <TextInput
               accessibilityLabel={t(
@@ -460,49 +475,55 @@ export default function WorkoutEditorScreen() {
               }}
               placeholder={t("z. B. Push Day", "e.g. Push Day")}
               placeholderTextColor={colors.muted}
+              returnKeyType="done"
               style={{
-                marginTop: 10,
-                minHeight: 48,
+                marginTop: 8,
+                minHeight: 52,
                 color: colors.foreground,
                 backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-                borderColor: colors.border,
-                borderWidth: StyleSheet.hairlineWidth,
                 borderRadius: ZAYMAX_DESIGN.radius.input,
                 borderCurve: "continuous",
-                paddingHorizontal: 13,
-                paddingVertical: 9,
-                fontSize: 20,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                fontSize: 22,
+                lineHeight: 28,
                 fontWeight: "600",
               }}
             />
           </Animated.View>
           <View
-            className="mt-5 flex-row items-center justify-between"
-            style={{ gap: 12 }}
+            style={{
+              marginTop: 28,
+              marginBottom: 4,
+              paddingHorizontal: 4,
+              flexDirection: "row",
+              alignItems: "baseline",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
           >
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                className="text-foreground"
-                style={ZAYMAX_DESIGN.typography.sectionTitle}
-              >
-                {t("Übungen", "Exercises")}
-              </Text>
-              <Text className="mt-1 text-sm text-muted">
-                {t(
-                  "Mit den Pfeilen sortieren",
-                  "Reorder with the arrows",
-                  "Zmieniaj kolejność strzałkami",
-                )}
-              </Text>
-            </View>
             <Text
-              className="text-sm text-muted"
-              style={{ flexShrink: 1, textAlign: "right" }}
+              accessibilityRole="header"
+              style={{
+                ...ZAYMAX_DESIGN.typography.sectionTitle,
+                flexShrink: 1,
+                color: colors.foreground,
+              }}
+            >
+              {t("Übungen", "Exercises", "Ćwiczenia")}
+            </Text>
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                flexShrink: 1,
+                textAlign: "right",
+                color: colors.muted,
+              }}
             >
               {exercises.length}{" "}
               {exercises.length === 1
-                ? t("Übung", "exercise")
-                : t("Übungen", "exercises")}
+                ? t("Übung", "exercise", "ćwiczenie")
+                : t("Übungen", "exercises", "ćwiczenia")}
             </Text>
           </View>
           {exercises.map((exercise, index) => (
@@ -514,6 +535,7 @@ export default function WorkoutEditorScreen() {
               colors={colors}
               unit={weightUnit}
               disabled={saving}
+              reduceMotion={reduceMotion}
               setCountText={
                 setCountDrafts[exercise.id] ?? String(exercise.sets)
               }
@@ -533,83 +555,120 @@ export default function WorkoutEditorScreen() {
           ))}
           <MotionPressable
             accessibilityRole="button"
+            accessibilityLabel={t(
+              "Übung hinzufügen",
+              "Add exercise",
+              "Dodaj ćwiczenie",
+            )}
+            accessibilityState={{ disabled: saving }}
             disabled={saving}
             onPress={() => {
               if (savingRef.current) return;
               hapticTap();
               setExercises((current) => [...current, emptyExercise()]);
             }}
-            style={({ pressed }) => [
-              {
-                marginTop: 14,
-                borderRadius: ZAYMAX_DESIGN.radius.round,
-                borderCurve: "continuous",
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.border,
-                paddingVertical: 15,
-                paddingHorizontal: 12,
-                opacity: pressed ? 0.65 : 1,
-              },
-            ]}
+            style={({ pressed }) => ({
+              marginTop: 12,
+              minHeight: 56,
+              paddingHorizontal: 16,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+              borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderCurve: "continuous",
+              borderWidth: 1,
+              borderStyle: "dashed",
+              borderColor: ZAYMAX_DESIGN.colors.borderStrong,
+              opacity: saving ? 0.45 : pressed ? 0.6 : 1,
+            })}
           >
+            <IconSymbol
+              name="plus"
+              size={18}
+              color={ZAYMAX_DESIGN.colors.accent}
+            />
             <Text
-              className="text-center text-foreground"
-              style={ZAYMAX_DESIGN.typography.button}
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                fontWeight: "500",
+                color: ZAYMAX_DESIGN.colors.accent,
+              }}
             >
-              + {t("Übung hinzufügen", "Add exercise")}
+              {t("Übung hinzufügen", "Add exercise", "Dodaj ćwiczenie")}
             </Text>
           </MotionPressable>
           <MotionPressable
             accessibilityRole="button"
+            accessibilityLabel={t(
+              "Speichern und als abgeschlossen markieren",
+              "Save and mark as completed",
+              "Zapisz i oznacz jako ukończony",
+            )}
+            accessibilityState={{ disabled: saving }}
             disabled={saving}
-            onPress={() => void save(false)}
-            style={({ pressed }) => [
-              {
-                marginTop: 20,
-                borderRadius: ZAYMAX_DESIGN.radius.round,
-                borderCurve: "continuous",
-                backgroundColor: ZAYMAX_DESIGN.colors.action,
-                paddingVertical: 16,
-                paddingHorizontal: 12,
-                opacity: saving ? 0.5 : pressed ? 0.8 : 1,
-              },
-            ]}
+            onPress={() => void save(true)}
+            style={({ pressed }) => ({
+              marginTop: 20,
+              minHeight: 44,
+              alignSelf: "center",
+              paddingHorizontal: 16,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: saving ? 0.45 : pressed ? 0.55 : 1,
+            })}
           >
             <Text
-              className="text-center text-background"
-              style={ZAYMAX_DESIGN.typography.button}
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                fontWeight: "500",
+                color: colors.muted,
+                textAlign: "center",
+              }}
+            >
+              {t("Als abgeschlossen markieren", "Mark as completed")}
+            </Text>
+          </MotionPressable>
+        </ScrollView>
+        <View
+          testID="editor-save-bar"
+          style={{
+            paddingTop: 10,
+            paddingBottom: Math.max(insets.bottom, 12),
+            backgroundColor: ZAYMAX_DESIGN.colors.background,
+          }}
+        >
+          <MotionPressable
+            testID="editor-save"
+            pressFeel="emphasis"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: saving, busy: saving }}
+            disabled={saving}
+            onPress={() => void save(false)}
+            style={({ pressed }) => ({
+              minHeight: 54,
+              paddingHorizontal: 16,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: ZAYMAX_DESIGN.radius.round,
+              borderCurve: "continuous",
+              backgroundColor: ZAYMAX_DESIGN.colors.action,
+              opacity: saving ? 0.6 : pressed ? 0.82 : 1,
+            })}
+          >
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.button,
+                color: ZAYMAX_DESIGN.colors.onAction,
+                textAlign: "center",
+              }}
             >
               {saving
                 ? t("Wird gespeichert …", "Saving …")
                 : t("Workout speichern", "Save workout")}
             </Text>
           </MotionPressable>
-          <MotionPressable
-            accessibilityRole="button"
-            disabled={saving}
-            onPress={() => void save(true)}
-            style={({ pressed }) => [
-              {
-                marginTop: 10,
-                borderRadius: ZAYMAX_DESIGN.radius.round,
-                borderCurve: "continuous",
-                backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.border,
-                paddingVertical: 15,
-                paddingHorizontal: 12,
-                opacity: saving ? 0.5 : pressed ? 0.65 : 1,
-              },
-            ]}
-          >
-            <Text
-              className="text-center text-foreground"
-              style={ZAYMAX_DESIGN.typography.button}
-            >
-              {t("Als abgeschlossen markieren", "Mark as completed")}
-            </Text>
-          </MotionPressable>
-        </ScrollView>
+        </View>
       </KeyboardAvoidingView>
     </ScreenContainer>
   );
@@ -622,6 +681,7 @@ function ExerciseCard({
   colors,
   unit,
   disabled = false,
+  reduceMotion = true,
   setCountText,
   onSetCountTextChange,
   onSetCountCommit,
@@ -636,6 +696,7 @@ function ExerciseCard({
   colors: any;
   unit: WeightUnit;
   disabled?: boolean;
+  reduceMotion?: boolean;
   setCountText: string;
   onSetCountTextChange: (text: string) => void;
   onSetCountCommit: () => void;
@@ -646,48 +707,44 @@ function ExerciseCard({
 }) {
   const { t } = useLanguage();
   return (
-    <View
-      className="mt-3 bg-surface"
+    <Animated.View
+      entering={softFadeIn(reduceMotion)}
       style={{
         width: "100%",
         flexShrink: 0,
-        position: "relative",
-        overflow: "hidden",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        marginTop: 8,
         borderRadius: ZAYMAX_DESIGN.radius.card,
         borderCurve: "continuous",
-        backgroundColor: "transparent",
-        padding: 14,
+        backgroundColor: ZAYMAX_DESIGN.colors.surface,
+        paddingHorizontal: 14,
+        paddingTop: 6,
+        paddingBottom: 14,
       }}
     >
-      <GlassMaterial intensity={24} />
       <View
-        className="flex-row items-center justify-between"
-        style={{ minHeight: 44, gap: 6 }}
+        style={{
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 6,
+        }}
       >
-        <View
+        <Text
           style={{
-            minHeight: 36,
-            flex: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            paddingHorizontal: 4,
+            ...ZAYMAX_DESIGN.typography.caption,
+            flexShrink: 1,
+            paddingHorizontal: 2,
+            color: colors.muted,
           }}
         >
-          <Text
-            className="text-muted"
-            style={{ ...ZAYMAX_DESIGN.typography.eyebrow, flexShrink: 1 }}
-          >
-            {t("Übung", "Exercise")} {index + 1}
-          </Text>
-        </View>
+          {t("Übung", "Exercise", "Ćwiczenie")} {index + 1}
+        </Text>
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
             gap: 10,
-            paddingHorizontal: 5,
             minHeight: 44,
           }}
         >
@@ -717,6 +774,7 @@ function ExerciseCard({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("Übung löschen", "Delete exercise")}
+              accessibilityState={{ disabled }}
               disabled={disabled}
               hitSlop={5}
               onPress={() => {
@@ -730,10 +788,14 @@ function ExerciseCard({
                 justifyContent: "center",
                 borderRadius: ZAYMAX_DESIGN.radius.round,
                 borderCurve: "continuous",
-                opacity: pressed ? 0.55 : 1,
+                opacity: disabled ? 0.35 : pressed ? 0.55 : 1,
               })}
             >
-              <IconSymbol name="trash.fill" size={18} color={colors.error} />
+              <IconSymbol
+                name="trash.fill"
+                size={17}
+                color={ZAYMAX_DESIGN.colors.danger}
+              />
             </Pressable>
           ) : null}
         </View>
@@ -753,30 +815,28 @@ function ExerciseCard({
         )}
         placeholderTextColor={colors.muted}
         style={{
-          minHeight: 44,
-          marginTop: 9,
-          borderColor: colors.border,
-          borderWidth: StyleSheet.hairlineWidth,
+          minHeight: 48,
+          marginTop: 2,
           borderRadius: ZAYMAX_DESIGN.radius.input,
           borderCurve: "continuous",
           paddingHorizontal: 13,
-          paddingVertical: 9,
+          paddingVertical: 10,
           color: colors.foreground,
           backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-          fontSize: 15,
+          fontSize: 17,
           fontWeight: "600",
         }}
       />
       <View
         style={{
-          width: 104,
+          width: 88,
           marginTop: 12,
           alignSelf: "flex-start",
           flexShrink: 0,
         }}
       >
         <NumberField
-          label={t("Sätze", "Sets")}
+          label={t("Sätze", "Sets", "Serie")}
           value={setCountText}
           onChange={onSetCountTextChange}
           onCommit={onSetCountCommit}
@@ -784,17 +844,10 @@ function ExerciseCard({
           disabled={disabled}
         />
       </View>
-      <Text
-        className="mt-4 text-muted"
-        style={ZAYMAX_DESIGN.typography.caption}
-      >
-        {t("Werte pro Satz", "Values per set")}
-      </Text>
       <View
         style={{
           width: "100%",
-          marginTop: 8,
-          gap: 6,
+          marginTop: 12,
           flexShrink: 0,
         }}
       >
@@ -833,7 +886,7 @@ function ExerciseCard({
           />
         ))}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -868,20 +921,16 @@ function ExerciseMoveButton({
         justifyContent: "center",
         borderRadius: ZAYMAX_DESIGN.radius.round,
         borderCurve: "continuous",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: disabled
-          ? colors.border
-          : ZAYMAX_DESIGN.colors.borderStrong,
         backgroundColor: disabled
           ? "transparent"
-          : ZAYMAX_DESIGN.colors.surfaceSoft,
-        opacity: disabled ? 0.28 : pressed ? 0.58 : 1,
+          : ZAYMAX_DESIGN.colors.surfaceRaised,
+        opacity: disabled ? 0.3 : pressed ? 0.55 : 1,
       })}
     >
       <IconSymbol
         name={direction === "up" ? "arrow.up" : "arrow.down"}
-        size={21}
-        color={disabled ? colors.muted : colors.primary}
+        size={20}
+        color={disabled ? colors.muted : colors.foreground}
       />
     </Pressable>
   );
@@ -905,8 +954,11 @@ function NumberField({
   return (
     <View style={{ width: "100%", flexShrink: 0 }}>
       <Text
-        className="mb-1 text-muted"
-        style={ZAYMAX_DESIGN.typography.caption}
+        style={{
+          ...ZAYMAX_DESIGN.typography.caption,
+          marginBottom: 4,
+          color: colors.muted,
+        }}
       >
         {label}
       </Text>
@@ -924,9 +976,7 @@ function NumberField({
         placeholderTextColor={colors.muted}
         style={{
           width: "100%",
-          minHeight: 42,
-          borderColor: colors.border,
-          borderWidth: StyleSheet.hairlineWidth,
+          minHeight: 44,
           borderRadius: ZAYMAX_DESIGN.radius.input,
           borderCurve: "continuous",
           paddingVertical: 8,
@@ -935,6 +985,7 @@ function NumberField({
           backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
           fontSize: 17,
           fontWeight: "600",
+          fontVariant: ["tabular-nums"],
         }}
       />
     </View>
@@ -963,9 +1014,16 @@ function SetDetailRow({
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 360 || fontScale > 1.3;
   const stackValues = fontScale > 1.3;
+  // In the roomy row layout the first row's labels act as column headers.
+  const showLabels = compact || setNumber === 1;
   const shownWeight = weightKg
     ? Number((unit === "lbs" ? weightKg * 2.20462 : weightKg).toFixed(2))
     : 0;
+  const labelStyle = {
+    ...ZAYMAX_DESIGN.typography.caption,
+    marginBottom: 4,
+    color: colors.muted,
+  };
   return (
     <View
       testID="editor-set-row"
@@ -975,33 +1033,34 @@ function SetDetailRow({
         flexDirection: "row",
         flexWrap: compact ? "wrap" : "nowrap",
         alignItems: "flex-end",
-        gap: 7,
-        borderColor: colors.border,
-        backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-        borderRadius: ZAYMAX_DESIGN.radius.nested,
-        borderCurve: "continuous",
-        paddingHorizontal: 9,
-        paddingVertical: 9,
+        gap: 8,
+        borderTopWidth: setNumber === 1 ? 0 : StyleSheet.hairlineWidth,
+        borderTopColor: colors.border,
+        paddingHorizontal: 0,
+        paddingVertical: 8,
       }}
     >
       <View
         style={{
-          width: compact ? "100%" : 48,
-          paddingBottom: compact ? 0 : 8,
+          width: compact ? "100%" : 44,
+          paddingBottom: compact ? 0 : 11,
           flexDirection: compact ? "row" : "column",
           alignItems: compact ? "center" : undefined,
-          gap: compact ? 7 : 0,
+          gap: compact ? 6 : 0,
         }}
       >
-        <Text className="text-[11px] leading-4 font-medium text-muted">
-          {t("Satz", "Set")}
-        </Text>
+        {showLabels ? (
+          <Text style={{ ...labelStyle, marginBottom: compact ? 0 : 4 }}>
+            {t("Satz", "Set", "Seria")}
+          </Text>
+        ) : null}
         <Text
           style={{
-            marginTop: 2,
-            color: colors.primary,
+            color: colors.foreground,
             fontSize: 17,
+            lineHeight: 22,
             fontWeight: "600",
+            fontVariant: ["tabular-nums"],
           }}
         >
           {String(setNumber).padStart(2, "0")}
@@ -1014,9 +1073,9 @@ function SetDetailRow({
           minWidth: 0,
         }}
       >
-        <Text className="mb-1 text-xs leading-[17px] font-medium text-muted">
-          {t("Wdh.", "Reps")}
-        </Text>
+        {showLabels ? (
+          <Text style={labelStyle}>{t("Wdh.", "Reps", "Powt.")}</Text>
+        ) : null}
         <TextInput
           accessibilityLabel={t(
             `Satz ${setNumber}: Wiederholungen`,
@@ -1033,17 +1092,16 @@ function SetDetailRow({
           placeholderTextColor={colors.muted}
           style={{
             width: "100%",
-            minHeight: 43,
-            borderColor: colors.border,
-            borderWidth: StyleSheet.hairlineWidth,
+            minHeight: 44,
             borderRadius: ZAYMAX_DESIGN.radius.input,
             borderCurve: "continuous",
             paddingVertical: 8,
             textAlign: "center",
             color: colors.foreground,
-            backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+            backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
             fontSize: 17,
             fontWeight: "600",
+            fontVariant: ["tabular-nums"],
           }}
         />
       </View>
@@ -1054,9 +1112,11 @@ function SetDetailRow({
           minWidth: 0,
         }}
       >
-        <Text className="mb-1 text-[11px] leading-[17px] font-medium text-muted">
-          {unit} · {t("optional", "optional")}
-        </Text>
+        {showLabels ? (
+          <Text style={labelStyle}>
+            {unit} · {t("optional", "optional", "opcjonalnie")}
+          </Text>
+        ) : null}
         <DecimalWeightInput
           accessibilityLabel={t(
             `Satz ${setNumber}: Gewicht in ${unit}`,
@@ -1129,17 +1189,16 @@ function DecimalWeightInput({
       placeholderTextColor={colors.muted}
       style={{
         width: "100%",
-        minHeight: 43,
-        borderColor: colors.border,
-        borderWidth: StyleSheet.hairlineWidth,
+        minHeight: 44,
         borderRadius: ZAYMAX_DESIGN.radius.input,
         borderCurve: "continuous",
         paddingVertical: 8,
         textAlign: "center",
         color: colors.foreground,
-        backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+        backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
         fontSize: 17,
         fontWeight: "600",
+        fontVariant: ["tabular-nums"],
       }}
     />
   );

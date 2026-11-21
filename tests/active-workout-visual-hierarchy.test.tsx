@@ -31,6 +31,19 @@ const runtime = vi.hoisted(() => ({
   replace: vi.fn(),
 }));
 
+vi.mock("@/lib/workout-live-activity", () => ({
+  startWorkoutActivity: vi.fn(async () => "unsupported"),
+  updateWorkoutActivity: vi.fn(async () => "unsupported"),
+  endWorkoutActivity: vi.fn(async () => "unsupported"),
+}));
+vi.mock("@/components/motion-presets", () => ({
+  easeOut: () => undefined,
+  slideIn: () => undefined,
+  softFadeIn: () => undefined,
+  popIn: () => undefined,
+  useValueTick: () => ({}),
+  usePop: () => ({}),
+}));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   return {
@@ -89,10 +102,10 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-reanimated", async () => {
-  const { View } = await import("react-native");
+  const { View, Text } = await import("react-native");
   const transition = { duration: () => transition, delay: () => transition };
   return {
-    default: { View },
+    default: { View, Text },
     FadeInDown: transition,
     Layout: transition,
     useSharedValue: (value: unknown) => ({ value }),
@@ -203,6 +216,12 @@ vi.mock("@/components/screen-container", async () => ({
 vi.mock("@/components/motion-pressable", async () => ({
   MotionPressable: (await import("react-native")).Pressable,
 }));
+vi.mock("@/components/scroll-edge-fade", () => ({
+  ScrollEdgeFade: () => null,
+}));
+vi.mock("@/components/liquid-glass-surface", async () => ({
+  LiquidGlassSurface: (await import("react-native")).View,
+}));
 vi.mock("@/components/glass-button", async () => ({
   GlassButton: (await import("react-native")).Pressable,
 }));
@@ -245,6 +264,12 @@ function render(
     checked?: boolean;
     improvements?: number;
     records?: number;
+    weightRecords?: {
+      exerciseId: string;
+      name: string;
+      weightKg: number;
+      previousBestKg: number;
+    }[];
   } = {},
 ) {
   const exercise = {
@@ -293,8 +318,12 @@ function render(
           improvementCount: options.improvements ?? 2,
           personalBestCount: options.records ?? 1,
           effort: "gut",
+          personalRecords: options.weightRecords,
         }
       : null,
+    // improvement
+    null,
+    // focus: null focuses the first open set.
     null,
   ];
   runtime.nodes = [];
@@ -362,52 +391,75 @@ describe("active workout visual hierarchy", () => {
   });
 
   it.each(["de", "en", "pl"] as const)(
-    "retains readable values and a quiet one-tap skip control at 320px/1.5 in %s",
+    "retains big readable focus values and a quiet one-tap skip control at 320px/1.5 in %s",
     (language) => {
       runtime.language = language;
       const html = render();
       expect(html).toContain(exerciseName);
-      expect(byId("active-set-surface")[0].style.borderColor).toBe(
-        "transparent",
-      );
+      // Flat focus surface: no outline, just the opaque surface fill.
+      const surface = byId("active-set-surface")[0];
+      expect(surface.style.borderWidth).toBeUndefined();
+      expect(surface.style.backgroundColor).toBe(ZAYMAX_DESIGN.colors.surface);
       expect(byId("active-set-fields")[0].style.flexDirection).toBe("column");
       const skip = byId("active-skip-exercise")[0];
-      expect(skip.style).toMatchObject({
-        minHeight: 44,
-        backgroundColor: "transparent",
-      });
+      expect(skip.style.minHeight).toBe(44);
+      expect(skip.style.backgroundColor).toBeUndefined();
       expect(skip.style.borderWidth).toBeUndefined();
       expect(skip.props.onPress).toBeTypeOf("function");
       expect(skip.props.accessibilityRole).toBe("button");
-      expect(skip.props.accessibilityState).toEqual({ selected: false });
+      expect(skip.props.accessibilityLabel).toBe(
+        {
+          de: "Übung heute auslassen",
+          en: "Skip exercise today",
+          pl: "Pomiń ćwiczenie dzisiaj",
+        }[language],
+      );
+      expect(
+        (skip.props.accessibilityState as { selected?: boolean }).selected,
+      ).not.toBe(true);
       const inputs = runtime.nodes.filter((node) => node.kind === "TextInput");
       expect(inputs).toHaveLength(2);
       for (const input of inputs) {
         expect(input.style).toMatchObject({
-          minHeight: 58,
-          fontSize: 24,
+          minHeight: 72,
+          textAlign: "center",
           fontVariant: ["tabular-nums"],
         });
         expect(input.style.height).toBeUndefined();
         expect(input.props.onChangeText).toBeTypeOf("function");
         expect(input.props.accessibilityLabel).toBeTruthy();
       }
+      // Big numbers scale down by length: "999" → 60, "4999,99" → 24.
+      expect(inputs[0].style.fontSize).toBe(60);
+      expect(inputs[1].style.fontSize).toBe(24);
       expect(inputs[1].props.value).toBe(
         language === "en" ? "4999.99" : "4999,99",
       );
+      // One gold completion toggle for the focused set with dark text.
+      const complete = byId("active-complete-set");
+      expect(complete).toHaveLength(1);
+      expect(complete[0].props.accessibilityRole).toBe("checkbox");
+      expect(complete[0].style.backgroundColor).toBe(
+        ZAYMAX_DESIGN.colors.action,
+      );
+      expect(Number(complete[0].style.minHeight)).toBeGreaterThanOrEqual(44);
+      expect(byId("active-set-chips")).toHaveLength(1);
     },
   );
   it("keeps success distinct and the skipped exercise directly reversible", () => {
     render({ checked: true });
-    expect(byId("active-set-surface")[0].style.borderColor).toBe(
-      ZAYMAX_DESIGN.colors.emeraldLine,
+    expect(byId("active-set-surface")[0].style.backgroundColor).toBe(
+      ZAYMAX_DESIGN.colors.successSoft,
     );
+    const reopen = byId("active-complete-set")[0];
+    expect(reopen.props.accessibilityState).toEqual({ checked: true });
+    expect(reopen.style.backgroundColor).not.toBe(ZAYMAX_DESIGN.colors.action);
     render({ skipped: true });
     const skip = byId("active-skip-exercise")[0];
     expect(skip.props.accessibilityState).toEqual({ selected: true });
     expect(skip.props.onPress).toBeTypeOf("function");
-    expect(skip.style.minHeight).toBe(44);
-    expect(skip.style.backgroundColor).toBe(ZAYMAX_DESIGN.colors.surfaceSoft);
+    expect(Number(skip.style.minHeight)).toBeGreaterThanOrEqual(44);
+    expect(skip.style.backgroundColor).toBe(ZAYMAX_DESIGN.colors.surfaceRaised);
   });
 });
 
@@ -457,15 +509,31 @@ describe("unified completion results", () => {
       }
       const primary = byId("workout-summary-primary-value");
       const detail = byId("workout-summary-detail-value");
-      expect(primary.map((node) => node.props.children)).toEqual([
+      // The duration is the calm hero number above the result group.
+      expect(byId("workout-finish-duration")[0].props.children).toBe(
         language === "de"
           ? "1 Std. 1 Min."
           : language === "en"
             ? "1 hr 1 min"
             : "1 godz. 1 min",
+      );
+      expect(
+        Number(byId("workout-finish-duration")[0].style.fontSize),
+      ).toBeGreaterThan(Number(primary[0].style.fontSize));
+      expect(
+        primary.map((node) =>
+          String(node.props.children).replace(/[  ]/g, " "),
+        ),
+      ).toEqual([
         "999",
-        "149999.7 kg",
+        "1",
+        language === "de"
+          ? "149.999,7 kg"
+          : language === "en"
+            ? "149,999.7 kg"
+            : "149 999,7 kg",
       ]);
+      expect(byId("workout-finish-mark")).toHaveLength(1);
       expect(detail.map((node) => node.props.children)).toEqual(["2", "1"]);
       expect(
         primary.every(
@@ -527,16 +595,62 @@ describe("unified completion results", () => {
       expect(modal?.props.animationType).toBe(reduceMotion ? "none" : "fade");
     },
   );
+  it("lists new top weights calmly and hides the list without records", () => {
+    render({ summary: true });
+    expect(byId("workout-finish-records")).toHaveLength(0);
+    const html = render({
+      summary: true,
+      weightRecords: [
+        {
+          exerciseId: "bench",
+          name: "Bankdrücken",
+          weightKg: 82.5,
+          previousBestKg: 80,
+        },
+        {
+          exerciseId: "squat",
+          name: "Kniebeuge",
+          weightKg: 100,
+          previousBestKg: 95,
+        },
+      ],
+    });
+    expect(byId("workout-finish-records")).toHaveLength(1);
+    expect(byId("workout-finish-record")).toHaveLength(2);
+    expect(html).toContain("2 neue Höchstgewichte");
+    expect(html).toContain("Bankdrücken");
+    expect(html).toContain("82,5 kg");
+    expect(html).toContain("2,5 kg");
+    for (const row of byId("workout-finish-record"))
+      expect(Number(row.style.minHeight)).toBeGreaterThanOrEqual(44);
+  });
+
+  it("counts results up only with motion and keeps the final value accessible", () => {
+    runtime.reduceMotion = false;
+    render({ summary: true });
+    const primary = byId("workout-summary-primary-value");
+    // Server render shows the start of the count-up …
+    expect(primary[0].props.children).toBe("0");
+    // … while assistive tech always hears the real result.
+    expect(primary[0].props.accessibilityLabel).toBe("Sätze: 999");
+    runtime.reduceMotion = true;
+    render({ summary: true });
+    const still = byId("workout-summary-primary-value");
+    expect(still[0].props.children).toBe("999");
+    expect(still[0].props.accessibilityLabel).toBeUndefined();
+  });
+
   it("uses only two small existing achievement accents and none for zero gains", () => {
     render({ summary: true });
-    // One pre-existing progress dot plus the two optional summary dots.
+    // Only the two optional summary dots; the focus screen's progress dot is
+    // now a plain accent view.
     expect(
       byId("gold-accent").filter((node) => node.props.variant === "dot"),
-    ).toHaveLength(3);
+    ).toHaveLength(2);
     render({ summary: true, improvements: 0, records: 0 });
     expect(
       byId("gold-accent").filter((node) => node.props.variant === "dot"),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(
       byId("workout-summary-detail-value").map((node) => node.props.children),
     ).toEqual(["0", "0"]);

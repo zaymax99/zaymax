@@ -209,7 +209,16 @@ function appFiles(directory: string): string[] {
 }
 
 describe("minimal progress-gold design", () => {
-  it("keeps page, card, control and navigation materials neutral", () => {
+  it("keeps page, card, control and navigation materials neutral with one gold action", () => {
+    // Fokus: the primary action is the single radiant gold accent, never a
+    // neutral fill, and text on it uses the dark onAction colour.
+    expect(ZAYMAX_DESIGN.colors.action).toBe(ZAYMAX_DESIGN.colors.accent);
+    expect(isGoldLiteral(ZAYMAX_DESIGN.colors.action)).toBe(true);
+    const [red, green, blue] = rgb(ZAYMAX_DESIGN.colors.action)!;
+    expect(red).toBeGreaterThan(blue + 60);
+    expect(green).toBeGreaterThan(blue + 60);
+    const onAction = rgb(ZAYMAX_DESIGN.colors.onAction)!;
+    expect(Math.max(...onAction)).toBeLessThan(64);
     const neutralKeys = [
       "background",
       "backgroundRaised",
@@ -218,7 +227,6 @@ describe("minimal progress-gold design", () => {
       "surfaceSoft",
       "glassNavigation",
       "glassReflection",
-      "action",
       "border",
       "borderStrong",
       "overlay",

@@ -11,6 +11,10 @@ const homeSource = readFileSync(
   join(process.cwd(), "app", "(tabs)", "index.tsx"),
   "utf8",
 );
+const motionSource = readFileSync(
+  join(process.cwd(), "components", "motion-presets.ts"),
+  "utf8",
+);
 
 describe("active workout session safety", () => {
   it("uses the shared write order and captures the data generation for session writes", () => {
@@ -46,26 +50,62 @@ describe("active workout session safety", () => {
     );
   });
 
-  it("keeps animated exercise card spacing explicit and respects reduced motion", () => {
+  it("animates only the focused exercise and respects reduced motion", () => {
     expect(activeSource).not.toContain('className="mt-3 bg-surface p-4"');
-    expect(activeSource).toMatch(/marginTop: 12,\s*padding: 16,/);
+    // Focus content slides in the direction of travel; slideIn() returns
+    // undefined (no animation) when reduce motion is on.
     expect(activeSource).toMatch(
-      /entering=\{\s*reduceMotion\s*\? undefined\s*: FadeInDown/,
+      /testID="active-focus"\s*entering=\{slideIn\(slideDirection\.current, reduceMotion\)\}/,
     );
+    expect(motionSource).toMatch(
+      /export function slideIn\([^)]*\) \{\s*if \(reduceMotion\) return undefined;/,
+    );
+    // The focused exercise is keyed so switching exercises re-enters cleanly.
     expect(activeSource).toMatch(
-      /layout=\{\s*reduceMotion\s*\? undefined\s*: Layout\.duration/,
+      /key=\{focusExercise\.id\}\s*testID="active-focus"/,
     );
   });
 
-  it("retains at least 44-point touch targets for the compact set controls", () => {
+  it("retains at least 44-point touch targets for the focus set controls", () => {
+    // One large completion toggle for the focused set.
     expect(activeSource).toMatch(
-      /accessibilityRole="checkbox"\s*hitSlop=\{5\}/,
+      /testID="active-complete-set"\s*pressFeel="emphasis"\s*accessibilityRole="checkbox"/,
+    );
+    const complete = activeSource.slice(
+      activeSource.indexOf('testID="active-complete-set"'),
+      activeSource.indexOf('testID="active-complete-set"') + 900,
+    );
+    expect(complete).toMatch(/minHeight: (4[4-9]|[5-9]\d)/);
+    // Quiet actions ("Satz entfernen", "Heute auslassen") and the +/- steppers.
+    expect(activeSource).toMatch(
+      /function QuietAction[\s\S]*?minHeight: 44,/,
     );
     expect(activeSource).toMatch(
-      /accessibilityLabel=\{t\("Satz entfernen", "Remove set"\)\}\s*hitSlop=\{3\}/,
+      /const stepButton[\s\S]*?width: 44,\s*height: 44,/,
     );
     expect(activeSource).toMatch(
-      /accessibilityLabel=\{t\("Satz hinzufügen", "Add set"\)\}\s*hitSlop=\{3\}/,
+      /function ExerciseStepButton[\s\S]*?width: 44,\s*height: 44,/,
     );
+  });
+
+  it("keeps the set chips and the inline add-set chip at 44-point targets", () => {
+    // Set chips and the inline "add set" chip must reach 44pt including hitSlop.
+    const chips = activeSource.slice(
+      activeSource.indexOf('testID="active-set-chips"'),
+      activeSource.indexOf('testID="active-complete-set"'),
+    );
+    // The slice ends inside the next button's opening tag; keep only chips.
+    const pressables = chips
+      .split("<MotionPressable")
+      .slice(1)
+      .filter((pressable) => pressable.includes("width:"));
+    expect(pressables.length).toBeGreaterThanOrEqual(2);
+    for (const pressable of pressables) {
+      const [, width, height] =
+        pressable.match(/width: (\d+),\s*height: (\d+),/) ?? [];
+      const size = Math.min(Number(width), Number(height));
+      const slop = Number(pressable.match(/hitSlop=\{(\d+)\}/)?.[1] ?? 0);
+      expect(size + 2 * slop).toBeGreaterThanOrEqual(44);
+    }
   });
 });

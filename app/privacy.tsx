@@ -96,7 +96,7 @@ export default function PrivacyScreen() {
         </GlassButton>
 
         <PrivacyCard
-          eyebrow={t("KURZFASSUNG", "AT A GLANCE")}
+          eyebrow={t("Kurzfassung", "At a glance")}
           title={t("Deine Daten bleiben bei dir", "Your data stays with you")}
           colors={colors}
         >
@@ -111,9 +111,9 @@ export default function PrivacyScreen() {
 
         <PrivacyCard
           eyebrow={t(
-            "SPERRBILDSCHIRM-WIDGET",
-            "LOCK SCREEN WIDGET",
-            "WIDŻET EKRANU BLOKADY",
+            "Sperrbildschirm-Widget",
+            "Lock screen widget",
+            "Widżet ekranu blokady",
           )}
           title={t(
             "Deine ausgewählte Notiz auf einen Blick",
@@ -132,7 +132,7 @@ export default function PrivacyScreen() {
         </PrivacyCard>
 
         <PrivacyCard
-          eyebrow={t("LOKALE DATEN", "LOCAL DATA")}
+          eyebrow={t("Lokale Daten", "Local data")}
           title={t("Was gespeichert wird", "What is stored")}
           colors={colors}
         >
@@ -180,9 +180,9 @@ export default function PrivacyScreen() {
 
         <PrivacyCard
           eyebrow={t(
-            "BACKUP & TEILEN",
-            "BACKUP & SHARING",
-            "KOPIE I UDOSTĘPNIANIE",
+            "Backup und Teilen",
+            "Backup and sharing",
+            "Kopie i udostępnianie",
           )}
           title={t(
             "Export unter deiner Kontrolle",
@@ -207,7 +207,7 @@ export default function PrivacyScreen() {
         </PrivacyCard>
 
         <PrivacyCard
-          eyebrow={t("MITTEILUNGEN", "NOTIFICATIONS", "POWIADOMIENIA")}
+          eyebrow={t("Mitteilungen", "Notifications", "Powiadomienia")}
           title={t(
             "Freiwillige Pausen-Erinnerungen",
             "Optional rest reminders",
@@ -225,7 +225,7 @@ export default function PrivacyScreen() {
         </PrivacyCard>
 
         <PrivacyCard
-          eyebrow={t("LÖSCHUNG", "DELETION")}
+          eyebrow={t("Löschung", "Deletion")}
           title={t("Du behältst die Kontrolle", "You stay in control")}
           colors={colors}
         >
@@ -247,9 +247,9 @@ export default function PrivacyScreen() {
 
         <PrivacyCard
           eyebrow={t(
-            "PROFIL & TRAINING",
-            "PROFILE & TRAINING",
-            "PROFIL I TRENING",
+            "Profil und Training",
+            "Profile and training",
+            "Profil i trening",
           )}
           title={t(
             "BMI und Trainingsauswertungen",
@@ -268,7 +268,7 @@ export default function PrivacyScreen() {
         </PrivacyCard>
 
         <PrivacyCard
-          eyebrow={t("HILFE", "HELP")}
+          eyebrow={t("Hilfe", "Help")}
           title={t("Support", "Support")}
           colors={colors}
         >

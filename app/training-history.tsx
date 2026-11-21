@@ -11,9 +11,11 @@ import { useFocusEffect, useRouter, type Href } from "expo-router";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 
-import { GlassMaterial } from "@/components/glass-material";
+import {
+  ExerciseSparkline,
+  exerciseTrendLabel,
+} from "@/components/exercise-sparkline";
 import { GlassButton } from "@/components/glass-button";
-import { GoldAccent } from "@/components/gold-accent";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
@@ -25,15 +27,20 @@ import {
   loadWorkoutHistory,
   type WeightUnit,
   type WorkoutHistoryEntry,
+  type WorkoutHistoryExercise,
 } from "@/lib/workouts";
 import { useColors } from "@/hooks/use-colors";
 import { hapticTap } from "@/lib/haptics";
 import { useLanguage, type AppLanguage } from "@/lib/i18n";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import { formatWorkoutDuration } from "@/lib/workout-duration";
+import { buildExerciseProgressSeries } from "@/lib/exercise-progress";
 import { formatHistoryVolume, withHistorySummary } from "@/lib/workout-history";
 
-const PROGRESS_GOLD = ZAYMAX_DESIGN.colors.gold;
+const { colors: palette, radius, typography, motion } = ZAYMAX_DESIGN;
+const PROGRESS_GOLD = palette.accent;
+/** Sessions shown on each exercise's mini curve. */
+const SPARKLINE_SESSIONS = 8;
 
 export default function TrainingHistoryScreen() {
   const colors = useColors("dark");
@@ -111,10 +118,18 @@ export default function TrainingHistoryScreen() {
         data={history}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 36, flexGrow: 1 }}
+        contentContainerStyle={{ paddingBottom: 40, flexGrow: 1 }}
         ListHeaderComponent={
           <View>
-            <View className="flex-row items-center pt-3 pb-7">
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                paddingTop: 12,
+                paddingBottom: 20,
+              }}
+            >
               <GlassButton
                 accessibilityRole="button"
                 accessibilityLabel={t("Zurück", "Back")}
@@ -122,7 +137,6 @@ export default function TrainingHistoryScreen() {
                   hapticTap();
                   router.back();
                 }}
-                style={{ marginRight: 8 }}
                 surfaceStyle={{
                   width: 44,
                   height: 44,
@@ -137,30 +151,19 @@ export default function TrainingHistoryScreen() {
                   style={{ transform: [{ rotate: "180deg" }] }}
                 />
               </GlassButton>
-              <View className="flex-1">
-                <View
-                  style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-                >
-                  <GoldAccent />
-                  <Text
-                    className="text-muted"
-                    style={{
-                      ...ZAYMAX_DESIGN.typography.eyebrow,
-                      flexShrink: 1,
-                    }}
-                  >
-                    {t("DEINE LEISTUNG", "YOUR PERFORMANCE")}
-                  </Text>
-                </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text
-                  className="mt-1 text-foreground"
-                  style={ZAYMAX_DESIGN.typography.pageTitle}
+                  accessibilityRole="header"
+                  style={{ ...typography.pageTitle, color: colors.foreground }}
                 >
                   {t("Historie", "History")}
                 </Text>
                 <Text
-                  className="mt-2 text-muted"
-                  style={ZAYMAX_DESIGN.typography.body}
+                  style={{
+                    ...typography.caption,
+                    color: colors.muted,
+                    marginTop: 2,
+                  }}
                 >
                   {t(
                     "Deine Entwicklung auf einen Blick.",
@@ -168,11 +171,6 @@ export default function TrainingHistoryScreen() {
                   )}
                 </Text>
               </View>
-              <IconSymbol
-                name="book.closed.fill"
-                size={24}
-                color={colors.primary}
-              />
             </View>
             {history.length ? (
               <HistoryOverview
@@ -185,8 +183,12 @@ export default function TrainingHistoryScreen() {
             ) : null}
             {history.length ? (
               <Text
-                className="mt-8 mb-3 text-foreground"
-                style={ZAYMAX_DESIGN.typography.sectionTitle}
+                style={{
+                  ...typography.sectionTitle,
+                  color: colors.foreground,
+                  marginTop: 28,
+                  marginBottom: 10,
+                }}
               >
                 {t("Letzte Trainings", "Recent workouts")}
               </Text>
@@ -195,30 +197,53 @@ export default function TrainingHistoryScreen() {
         }
         ListEmptyComponent={
           <Animated.View
-            entering={reduceMotion ? undefined : FadeIn.duration(300)}
-            className="bg-surface/80"
+            entering={
+              reduceMotion ? undefined : FadeIn.duration(motion.emphasis)
+            }
             style={{
               flex: 1,
               alignItems: "center",
               justifyContent: "center",
               padding: 28,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: colors.border,
-              borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderRadius: radius.hero,
               borderCurve: "continuous",
+              backgroundColor: palette.surface,
             }}
           >
-            <View className="h-14 w-14 items-center justify-center rounded-full bg-background">
+            <View
+              style={{
+                width: 56,
+                height: 56,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: radius.round,
+                backgroundColor: palette.accentSoft,
+              }}
+            >
               <IconSymbol
                 name="book.closed.fill"
-                size={26}
-                color={colors.foreground}
+                size={24}
+                color={palette.accent}
               />
             </View>
-            <Text className="mt-4 text-center text-lg font-semibold text-foreground">
+            <Text
+              style={{
+                ...typography.sectionTitle,
+                color: colors.foreground,
+                marginTop: 16,
+                textAlign: "center",
+              }}
+            >
               {t("Noch keine Einträge", "No entries yet")}
             </Text>
-            <Text className="mt-2 text-center leading-5 text-muted">
+            <Text
+              style={{
+                ...typography.body,
+                color: colors.muted,
+                marginTop: 6,
+                textAlign: "center",
+              }}
+            >
               {t(
                 "Beende ein Training, um deine Sätze, Wiederholungen und Gewichte hier zu sehen.",
                 "Finish a workout to see your sets, repetitions and weights here.",
@@ -229,6 +254,7 @@ export default function TrainingHistoryScreen() {
         renderItem={({ item, index }) => (
           <HistoryCard
             entry={item}
+            history={history}
             index={index}
             unit={weightUnit}
             locale={locale}
@@ -272,37 +298,32 @@ function HistoryOverview({
     values.length > 1
       ? (width - horizontalPadding * 2) / (values.length - 1)
       : 0;
+  const pointY = (value: number) =>
+    height - verticalPadding - (value / max) * (height - verticalPadding * 2);
   const points = values
     .map(
-      (value, index) =>
-        `${horizontalPadding + index * step},${height - verticalPadding - (value / max) * (height - verticalPadding * 2)}`,
+      (value, index) => `${horizontalPadding + index * step},${pointY(value)}`,
     )
     .join(" ");
 
   return (
     <Animated.View
-      entering={
-        reduceMotion
-          ? undefined
-          : FadeIn.duration(ZAYMAX_DESIGN.motion.standard)
-      }
+      entering={reduceMotion ? undefined : FadeIn.duration(motion.standard)}
       style={{
-        position: "relative",
-        overflow: "hidden",
-        borderRadius: ZAYMAX_DESIGN.radius.hero,
+        borderRadius: radius.hero,
         borderCurve: "continuous",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        backgroundColor: "transparent",
-        padding: 18,
-        ...ZAYMAX_DESIGN.shadow,
+        backgroundColor: palette.surface,
+        padding: 20,
       }}
     >
-      <GlassMaterial raised intensity={28} radius={ZAYMAX_DESIGN.radius.hero} />
-      <Text className="text-muted" style={ZAYMAX_DESIGN.typography.eyebrow}>
-        {t("ÜBERSICHT", "OVERVIEW")}
-      </Text>
-      <View className="mt-4 flex-row flex-wrap gap-2">
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          columnGap: 12,
+          rowGap: 14,
+        }}
+      >
         <HistoryMetric
           label={t("Trainings", "Workouts")}
           value={String(history.length)}
@@ -321,20 +342,10 @@ function HistoryOverview({
           label={t("Bestleistungen", "Personal bests")}
           value={String(personalBests)}
           colors={colors}
-          accent
+          accent={personalBests > 0}
         />
       </View>
-      <View
-        style={{
-          marginTop: 17,
-          height: 92,
-          borderRadius: ZAYMAX_DESIGN.radius.nested,
-          borderCurve: "continuous",
-          backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-          overflow: "hidden",
-          paddingHorizontal: 6,
-        }}
-      >
+      <View style={{ marginTop: 18, height: 92, overflow: "hidden" }}>
         <Svg width="100%" height="92" viewBox={`0 0 ${width} 92`}>
           {[24, 56].map((y) => (
             <Line
@@ -352,36 +363,29 @@ function HistoryOverview({
               points={points}
               fill="none"
               stroke={colors.foreground}
-              strokeWidth="2.5"
-              strokeOpacity={0.45}
+              strokeWidth="2"
+              strokeOpacity={0.4}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
           ) : null}
           {values.map((value, index) => {
-            const x = horizontalPadding + index * step;
-            const y =
-              height -
-              verticalPadding -
-              (value / max) * (height - verticalPadding * 2);
+            const latest = index === values.length - 1;
             return (
               <Circle
                 key={`${value}-${index}`}
-                cx={x}
-                cy={y}
-                r={index === values.length - 1 ? 4.5 : 3}
-                fill={
-                  index === values.length - 1 ? colors.foreground : colors.muted
-                }
-                fillOpacity={index === values.length - 1 ? 1 : 0.55}
+                cx={horizontalPadding + index * step}
+                cy={pointY(value)}
+                r={latest ? 4.5 : 3}
+                fill={latest ? colors.foreground : colors.muted}
+                fillOpacity={latest ? 1 : 0.55}
               />
             );
           })}
         </Svg>
       </View>
       <Text
-        className="mt-3 text-muted"
-        style={ZAYMAX_DESIGN.typography.caption}
+        style={{ ...typography.caption, color: colors.muted, marginTop: 8 }}
       >
         {t(
           "Volumen der letzten sieben Trainings",
@@ -410,69 +414,47 @@ function HistoryMetric({
     <View
       testID="history-overview-metric"
       style={{
-        flexBasis: 110 * Math.max(1, fontScale),
+        // Three numbers share one line; with large text each takes a row.
+        flexBasis: fontScale > 1.3 ? 110 * fontScale : 80,
         flexGrow: 1,
         minWidth: 0,
         maxWidth: "100%",
-        minHeight: 62,
-        justifyContent: "center",
-        borderRadius: ZAYMAX_DESIGN.radius.nested,
-        borderCurve: "continuous",
-        backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-        paddingHorizontal: 10,
-        paddingVertical: 10,
       }}
     >
-      <Text
-        style={{
-          color: colors.muted,
-          fontSize: 13,
-          fontWeight: "500",
-          lineHeight: 19,
-        }}
-      >
+      <Text style={{ ...typography.caption, color: colors.muted }}>
         {label}
       </Text>
-      <View
+      <Text
         style={{
-          marginTop: 6,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
+          marginTop: 2,
+          fontSize: 26,
+          lineHeight: 32,
+          fontWeight: "600",
+          letterSpacing: -0.5,
+          fontVariant: ["tabular-nums"],
+          color: accent ? PROGRESS_GOLD : colors.foreground,
         }}
       >
-        <Text
-          style={{
-            color: colors.foreground,
-            fontSize: 18,
-            lineHeight: 24,
-            fontWeight: "600",
-            fontVariant: ["tabular-nums"],
-            flexShrink: 1,
-          }}
-        >
-          {value}
-        </Text>
-        {accent ? <GoldAccent variant="dot" /> : null}
-      </View>
-      {suffix ? (
-        <Text
-          style={{
-            marginTop: 2,
-            color: colors.muted,
-            fontSize: 12,
-            lineHeight: 17,
-          }}
-        >
-          {suffix}
-        </Text>
-      ) : null}
+        {value}
+        {suffix ? (
+          <Text
+            style={{
+              ...typography.caption,
+              color: colors.muted,
+              letterSpacing: 0,
+            }}
+          >
+            {` ${suffix}`}
+          </Text>
+        ) : null}
+      </Text>
     </View>
   );
 }
 
 function HistoryCard({
   entry,
+  history,
   index,
   unit,
   locale,
@@ -480,6 +462,7 @@ function HistoryCard({
   onOpenExercise,
 }: {
   entry: WorkoutHistoryEntry;
+  history: readonly WorkoutHistoryEntry[];
   index: number;
   unit: WeightUnit;
   locale: string;
@@ -497,23 +480,20 @@ function HistoryCard({
       entering={
         reduceMotion
           ? undefined
-          : FadeInDown.delay(Math.min(index * 35, 140)).duration(
-              ZAYMAX_DESIGN.motion.standard,
+          : FadeInDown.delay(Math.min(index * 30, 120)).duration(
+              motion.standard,
             )
       }
       style={{
-        marginBottom: 16,
-        position: "relative",
-        overflow: "hidden",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        borderRadius: ZAYMAX_DESIGN.radius.card,
+        marginBottom: 12,
+        borderRadius: radius.card,
         borderCurve: "continuous",
-        backgroundColor: "transparent",
-        padding: 16,
+        backgroundColor: palette.surface,
+        paddingHorizontal: 18,
+        paddingTop: 18,
+        paddingBottom: 8,
       }}
     >
-      <GlassMaterial intensity={24} />
       <View
         testID="history-session-header"
         style={{
@@ -521,7 +501,7 @@ function HistoryCard({
           flexWrap: "wrap",
           alignItems: "flex-start",
           columnGap: 12,
-          rowGap: 8,
+          rowGap: 4,
         }}
       >
         <View
@@ -529,43 +509,35 @@ function HistoryCard({
         >
           <Text
             testID="history-workout-title"
-            className="text-foreground"
-            style={{
-              ...ZAYMAX_DESIGN.typography.sectionTitle,
-              fontSize: 22,
-              lineHeight: 28,
-            }}
+            style={{ ...typography.sectionTitle, color: colors.foreground }}
           >
             {entry.workoutTitle}
           </Text>
           <Text
             testID="history-session-date"
-            style={{
-              marginTop: 6,
-              color: colors.foreground,
-              fontSize: 14,
-              lineHeight: 20,
-              fontWeight: "500",
-            }}
+            style={{ ...typography.caption, color: colors.muted, marginTop: 2 }}
           >
             {formatDateTime(entry.completedAt, locale)}
           </Text>
           {entry.effort ? (
             <Text
-              className="mt-2 text-muted"
-              style={ZAYMAX_DESIGN.typography.caption}
+              style={{
+                ...typography.caption,
+                color: colors.muted,
+                marginTop: 2,
+              }}
             >
               {t("Gefühl", "Feeling")} · {effortLabel(entry.effort, language)}
             </Text>
           ) : null}
         </View>
         <Text
-          className="text-muted"
           style={{
-            ...ZAYMAX_DESIGN.typography.caption,
+            ...typography.caption,
+            color: colors.muted,
             flexShrink: 1,
             maxWidth: "100%",
-            paddingTop: 4,
+            paddingTop: 3,
           }}
         >
           {totalSets} {totalSets === 1 ? t("Satz", "set") : t("Sätze", "sets")}
@@ -578,10 +550,10 @@ function HistoryCard({
         <View
           testID="history-session-details"
           style={{
-            marginTop: 16,
+            marginTop: 14,
             flexDirection: "row",
             flexWrap: "wrap",
-            columnGap: 18,
+            columnGap: 16,
             rowGap: 12,
           }}
         >
@@ -617,166 +589,224 @@ function HistoryCard({
         </View>
       ) : null}
 
-      {entry.exercises.length ? (
-        entry.exercises.map((exercise) => (
-          <View
-            key={exercise.exerciseId}
-            className="mt-5 border-t border-border pt-4"
-          >
-            {exercise.skipped ? (
-              <View>
-                <Text className="font-bold text-foreground">
-                  {exercise.name}
-                </Text>
-                <Text
-                  className="mt-1 text-muted"
-                  style={ZAYMAX_DESIGN.typography.caption}
-                >
-                  {t("Übersprungen", "Skipped", "Pominięto")}
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t(
-                  `Fortschritt für ${exercise.name} öffnen`,
-                  `Open progress for ${exercise.name}`,
-                  `Otwórz postęp dla ćwiczenia ${exercise.name}`,
-                )}
-                onPress={() => {
-                  hapticTap();
-                  onOpenExercise(exercise.exerciseId, exercise.name);
-                }}
-                style={({ pressed }) => [
-                  {
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    minHeight: 44,
-                    opacity: pressed ? 0.55 : 1,
-                  },
-                ]}
-              >
-                <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
-                  <Text className="font-bold text-foreground">
-                    {exercise.name}
-                  </Text>
+      <View style={{ marginTop: 12 }}>
+        {entry.exercises.length ? (
+          entry.exercises.map((exercise) => (
+            <View
+              key={exercise.exerciseId}
+              style={{
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: colors.border,
+                paddingTop: 4,
+                paddingBottom: 8,
+              }}
+            >
+              {exercise.skipped ? (
+                <View style={{ minHeight: 44, justifyContent: "center" }}>
                   <Text
-                    className="mt-1 text-muted"
-                    style={ZAYMAX_DESIGN.typography.caption}
-                  >
-                    {t(
-                      "Übungsfortschritt ansehen",
-                      "View exercise progress",
-                      "Zobacz postęp ćwiczenia",
-                    )}
-                  </Text>
-                </View>
-                <IconSymbol
-                  name="chevron.right"
-                  size={19}
-                  color={colors.muted}
-                />
-              </Pressable>
-            )}
-            {exercise.skipped ? (
-              <View
-                style={{
-                  marginTop: 12,
-                  borderRadius: ZAYMAX_DESIGN.radius.nested,
-                  borderCurve: "continuous",
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: colors.border,
-                  backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-                  padding: 13,
-                }}
-              >
-                <Text className="text-center text-sm font-bold text-muted">
-                  {t("Übersprungen", "Skipped", "Pominięto")}
-                </Text>
-              </View>
-            ) : (
-              <View className="mt-3 gap-2">
-                {exercise.sets.map((set) => (
-                  <View
-                    key={`${exercise.exerciseId}-${set.setNumber}`}
-                    className="flex-row items-start justify-between px-3 py-3"
                     style={{
-                      borderRadius: ZAYMAX_DESIGN.radius.nested,
-                      borderCurve: "continuous",
-                      backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
+                      ...typography.body,
+                      fontWeight: "600",
+                      color: colors.foreground,
                     }}
                   >
-                    <Text
-                      className="text-sm font-semibold text-muted"
-                      style={{ marginRight: 8 }}
-                    >
-                      {t("Satz", "Set")} {set.setNumber}
-                    </Text>
-                    <View style={{ alignItems: "flex-end", flexShrink: 1 }}>
-                      <Text className="text-right text-sm font-bold text-foreground">
-                        {set.reps} {t("Wdh.", "reps")} ·{" "}
-                        {set.weightKg
-                          ? displayWeight(set.weightKg, unit)
-                          : t("ohne Gewicht", "no weight")}
-                      </Text>
-                      {set.repsGain ||
-                      set.weightGainKg ||
-                      set.repsPersonalBest ||
-                      set.weightPersonalBest ? (
-                        <View
-                          testID="history-set-achievements"
-                          style={{
-                            marginTop: 7,
-                            flexDirection: "row",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                            justifyContent: "flex-end",
-                            maxWidth: "100%",
-                            gap: 9,
-                          }}
-                        >
-                          {set.repsGain ? (
-                            <HistoryProgressMark
-                              icon="medal.fill"
-                              value={`+${set.repsGain}`}
-                            />
-                          ) : null}
-                          {set.weightGainKg ? (
-                            <HistoryProgressMark
-                              icon="dumbbell.fill"
-                              value={`+${displayWeight(set.weightGainKg, unit)}`}
-                            />
-                          ) : null}
-                          {set.repsPersonalBest || set.weightPersonalBest ? (
-                            <Text
-                              style={{
-                                color: PROGRESS_GOLD,
-                                fontSize: 11,
-                                fontWeight: "700",
-                              }}
-                            >
-                              PR
-                            </Text>
-                          ) : null}
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                ))}
-              </View>
+                    {exercise.name}
+                  </Text>
+                  <Text style={{ ...typography.caption, color: colors.muted }}>
+                    {t("Übersprungen", "Skipped", "Pominięto")}
+                  </Text>
+                </View>
+              ) : (
+                <ExerciseRow
+                  entry={entry}
+                  history={history}
+                  exercise={exercise}
+                  unit={unit}
+                  colors={colors}
+                  onOpen={() => {
+                    hapticTap();
+                    onOpenExercise(exercise.exerciseId, exercise.name);
+                  }}
+                />
+              )}
+            </View>
+          ))
+        ) : (
+          <Text
+            style={{
+              ...typography.caption,
+              color: colors.muted,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: colors.border,
+              paddingVertical: 12,
+            }}
+          >
+            {t(
+              "Bei diesem Training wurde kein Satz abgehakt.",
+              "No set was completed in this workout.",
             )}
-          </View>
-        ))
-      ) : (
-        <Text className="mt-5 border-t border-border pt-4 text-sm text-muted">
-          {t(
-            "Bei diesem Training wurde kein Satz abgehakt.",
-            "No set was completed in this workout.",
-          )}
-        </Text>
-      )}
+          </Text>
+        )}
+      </View>
     </Animated.View>
+  );
+}
+
+function ExerciseRow({
+  entry,
+  history,
+  exercise,
+  unit,
+  colors,
+  onOpen,
+}: {
+  entry: WorkoutHistoryEntry;
+  history: readonly WorkoutHistoryEntry[];
+  exercise: WorkoutHistoryExercise;
+  unit: WeightUnit;
+  colors: any;
+  onOpen: () => void;
+}) {
+  const { t } = useLanguage();
+  // Progress up to (and including) this session, so an older card shows the
+  // curve as it looked on that day. Pure computation, no hooks: rows mount
+  // and unmount with the virtualized list.
+  const weights = buildExerciseProgressSeries(history, exercise, {
+    untilEntryId: entry.id,
+    limit: SPARKLINE_SESSIONS,
+  }).map((point) => point.weightKg);
+  const trend = exerciseTrendLabel(weights, unit, t);
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t(
+          `Fortschritt für ${exercise.name} öffnen`,
+          `Open progress for ${exercise.name}`,
+          `Otwórz postęp dla ćwiczenia ${exercise.name}`,
+        )}
+        accessibilityValue={trend ? { text: trend } : undefined}
+        onPress={onOpen}
+        style={({ pressed }) => [
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            minHeight: 52,
+            gap: 12,
+            opacity: pressed ? 0.6 : 1,
+          },
+        ]}
+      >
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={{
+              ...typography.body,
+              fontWeight: "600",
+              color: colors.foreground,
+            }}
+          >
+            {exercise.name}
+          </Text>
+          <Text style={{ ...typography.caption, color: colors.muted }}>
+            {trend ??
+              t(
+                "Übungsfortschritt ansehen",
+                "View exercise progress",
+                "Zobacz postęp ćwiczenia",
+              )}
+          </Text>
+        </View>
+        {trend ? (
+          <ExerciseSparkline
+            testID="history-exercise-sparkline"
+            values={weights}
+            accessibilityLabel={trend}
+          />
+        ) : null}
+        <IconSymbol name="chevron.right" size={17} color={colors.muted} />
+      </Pressable>
+      <View style={{ gap: 2 }}>
+        {exercise.sets.map((set) => (
+          <View
+            key={`${exercise.exerciseId}-${set.setNumber}`}
+            style={{
+              flexDirection: "row",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              paddingVertical: 5,
+            }}
+          >
+            <Text
+              style={{
+                ...typography.caption,
+                color: colors.muted,
+                marginRight: 8,
+              }}
+            >
+              {t("Satz", "Set")} {set.setNumber}
+            </Text>
+            <View style={{ alignItems: "flex-end", flexShrink: 1 }}>
+              <Text
+                style={{
+                  ...typography.caption,
+                  fontWeight: "600",
+                  fontVariant: ["tabular-nums"],
+                  color: colors.foreground,
+                  textAlign: "right",
+                }}
+              >
+                {set.reps} {t("Wdh.", "reps")} ·{" "}
+                {set.weightKg
+                  ? displayWeight(set.weightKg, unit)
+                  : t("ohne Gewicht", "no weight")}
+              </Text>
+              {set.repsGain ||
+              set.weightGainKg ||
+              set.repsPersonalBest ||
+              set.weightPersonalBest ? (
+                <View
+                  testID="history-set-achievements"
+                  style={{
+                    marginTop: 3,
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    maxWidth: "100%",
+                    gap: 9,
+                  }}
+                >
+                  {set.repsGain ? (
+                    <HistoryProgressMark
+                      icon="medal.fill"
+                      value={`+${set.repsGain}`}
+                    />
+                  ) : null}
+                  {set.weightGainKg ? (
+                    <HistoryProgressMark
+                      icon="dumbbell.fill"
+                      value={`+${displayWeight(set.weightGainKg, unit)}`}
+                    />
+                  ) : null}
+                  {set.repsPersonalBest || set.weightPersonalBest ? (
+                    <Text
+                      style={{
+                        color: PROGRESS_GOLD,
+                        fontSize: 11,
+                        lineHeight: 16,
+                        fontWeight: "700",
+                      }}
+                    >
+                      PR
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -802,15 +832,13 @@ function HistoryDetail({
         maxWidth: "100%",
       }}
     >
-      <Text
-        style={{ ...ZAYMAX_DESIGN.typography.caption, color: colors.muted }}
-      >
+      <Text style={{ ...typography.caption, color: colors.muted }}>
         {label}
       </Text>
       <Text
         style={{
-          marginTop: 3,
-          fontSize: 15,
+          marginTop: 2,
+          fontSize: 16,
           lineHeight: 22,
           fontWeight: "600",
           fontVariant: ["tabular-nums"],
@@ -849,12 +877,13 @@ function HistoryProgressMark({
         flexShrink: 1,
       }}
     >
-      <IconSymbol name={icon} size={15} color={PROGRESS_GOLD} />
+      <IconSymbol name={icon} size={14} color={PROGRESS_GOLD} />
       <Text
         style={{
           marginLeft: 4,
           color: PROGRESS_GOLD,
           fontSize: 12,
+          lineHeight: 16,
           fontWeight: "600",
           flexShrink: 1,
         }}

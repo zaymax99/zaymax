@@ -11,9 +11,11 @@ import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 
+import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -25,12 +27,18 @@ const RELEASE_DURATION_MS = 135;
 type MotionPressableProps = PressableProps & {
   /** Native interactive glass already supplies its own touch response. */
   animatePress?: boolean;
+  /**
+   * "emphasis" for primary actions: a slightly deeper press that settles with
+   * a soft spring. Ordinary controls keep the subtle default.
+   */
+  pressFeel?: "subtle" | "emphasis";
 };
 
 export const MotionPressable = forwardRef<View, MotionPressableProps>(
   function MotionPressable(
     {
       animatePress = true,
+      pressFeel = "subtle",
       disabled,
       onPressIn,
       onPressOut,
@@ -123,7 +131,11 @@ export const MotionPressable = forwardRef<View, MotionPressableProps>(
         onPressIn={(event) => {
           setPressed(true);
           if (canAnimate) {
-            scale.value = withTiming(PRESS_SCALE, {
+            const target =
+              pressFeel === "emphasis"
+                ? ZAYMAX_DESIGN.motion.pressScaleEmphasis
+                : PRESS_SCALE;
+            scale.value = withTiming(target, {
               duration: PRESS_DURATION_MS,
               easing: Easing.out(Easing.cubic),
             });
@@ -133,10 +145,13 @@ export const MotionPressable = forwardRef<View, MotionPressableProps>(
         onPressOut={(event) => {
           setPressed(false);
           if (canAnimate) {
-            scale.value = withTiming(1, {
-              duration: RELEASE_DURATION_MS,
-              easing: Easing.out(Easing.cubic),
-            });
+            scale.value =
+              pressFeel === "emphasis"
+                ? withSpring(1, ZAYMAX_DESIGN.motion.spring)
+                : withTiming(1, {
+                    duration: RELEASE_DURATION_MS,
+                    easing: Easing.out(Easing.cubic),
+                  });
           }
           onPressOut?.(event);
         }}

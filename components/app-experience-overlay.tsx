@@ -56,6 +56,13 @@ const CONFETTI_COLORS = [
 export function AppExperienceOverlay() {
   const colors = useColors("dark");
   const { reduceMotion } = useGlassPreferences();
+  // RN Web keeps a closing "fade" Modal mounted (and painted at its first
+  // keyframe) until the CSS `animationend` event fires. Background tabs and
+  // hidden panes produce no animation frames, so skipping or saving left the
+  // dialog on screen although the profile was already stored. Close web
+  // overlays immediately; the card keeps its own entrance animation.
+  const modalAnimation =
+    reduceMotion || Platform.OS === "web" ? "none" : "fade";
   const { t } = useLanguage();
   const pathname = usePathname();
   const isActiveWorkout = pathname.startsWith("/workout/active/");
@@ -318,7 +325,7 @@ export function AppExperienceOverlay() {
       <Modal
         visible={showOnboarding}
         transparent
-        animationType={reduceMotion ? "none" : "fade"}
+        animationType={modalAnimation}
         onRequestClose={() => void skipOnboarding()}
       >
         <KeyboardAvoidingView
@@ -359,7 +366,7 @@ export function AppExperienceOverlay() {
                     ...ZAYMAX_DESIGN.typography.eyebrow,
                   }}
                 >
-                  {t("ZAYMAX START", "ZAYMAX START", "START ZAYMAX")}
+                  {t("Zaymax Start", "Zaymax Start", "Start Zaymax")}
                 </Text>
               </View>
               <Text
@@ -414,7 +421,7 @@ export function AppExperienceOverlay() {
       <Modal
         visible={showBirthday}
         transparent
-        animationType={reduceMotion ? "none" : "fade"}
+        animationType={modalAnimation}
         onRequestClose={() => setShowBirthday(false)}
       >
         <View
@@ -448,9 +455,9 @@ export function AppExperienceOverlay() {
               <Text style={styles.birthdayEmoji}>✦</Text>
               <Text style={styles.birthdayEyebrow}>
                 {t(
-                  "ZAYMAX FEIERT DICH",
-                  "ZAYMAX CELEBRATES YOU",
-                  "ZAYMAX ŚWIĘTUJE Z TOBĄ",
+                  "Zaymax feiert dich",
+                  "Zaymax celebrates you",
+                  "Zaymax świętuje z tobą",
                 )}
               </Text>
               <Text style={styles.birthdayTitle}>
@@ -486,7 +493,7 @@ export function AppExperienceOverlay() {
                     ...ZAYMAX_DESIGN.typography.button,
                   }}
                 >
-                  {t("FEIERN", "CELEBRATE")}
+                  {t("Feiern", "Celebrate")}
                 </Text>
               </MotionPressable>
             </Animated.View>

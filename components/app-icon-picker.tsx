@@ -52,8 +52,11 @@ const enterIconSheet = () => {
 
 export function AppIconPicker({
   onVisibilityChange,
+  variant = "button",
 }: {
   onVisibilityChange?: (visible: boolean) => void;
+  /** "row" renders a full-width settings row instead of a round button. */
+  variant?: "button" | "row";
 }) {
   const { t } = useLanguage();
   const { reduceMotion } = useGlassPreferences();
@@ -167,6 +170,54 @@ export function AppIconPicker({
 
   return (
     <>
+      {variant === "row" ? (
+        <MotionPressable
+          testID="app-icon-row"
+          accessibilityRole="button"
+          disabled={busy}
+          accessibilityLabel={t(
+            "App-Icon auswählen",
+            "Choose app icon",
+            "Wybierz ikonę aplikacji",
+          )}
+          onPress={() => {
+            hapticTap();
+            setState(null);
+            setError(false);
+            setChanged(false);
+            setVisible(true);
+            onVisibilityChange?.(true);
+          }}
+          style={({ pressed }) => ({
+            minHeight: 48,
+            marginTop: 8,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            opacity: busy ? 0.4 : pressed ? 0.6 : 1,
+          })}
+        >
+          <IconSymbol
+            name="square.grid.2x2"
+            size={19}
+            color={ZAYMAX_DESIGN.colors.accent}
+          />
+          <Text
+            style={{
+              ...ZAYMAX_DESIGN.typography.body,
+              color: "#F2F3F4",
+              flex: 1,
+            }}
+          >
+            {t("App-Icon ändern", "Change app icon", "Zmień ikonę aplikacji")}
+          </Text>
+          <IconSymbol
+            name="chevron.right"
+            size={14}
+            color={ZAYMAX_DESIGN.colors.muted}
+          />
+        </MotionPressable>
+      ) : (
       <GlassButton
         disabled={busy}
         accessibilityLabel={t(
@@ -196,6 +247,7 @@ export function AppIconPicker({
           color={ZAYMAX_DESIGN.colors.action}
         />
       </GlassButton>
+      )}
 
       <Modal
         visible={visible}
@@ -233,7 +285,7 @@ export function AppIconPicker({
               <View style={styles.sheetHeading}>
                 <View style={styles.header}>
                   <View style={styles.headerCopy}>
-                    <Text style={styles.eyebrow}>ZAYMAX / PERSONAL</Text>
+                    <Text style={styles.eyebrow}>Zaymax</Text>
                     <Text style={styles.title}>
                       {t("Dein App-Icon", "Your app icon", "Twoja ikona")}
                     </Text>

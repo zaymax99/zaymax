@@ -14,8 +14,6 @@ import { Alert } from "@/lib/app-alert";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
-  FadeIn,
-  FadeInDown,
   Layout,
   useAnimatedStyle,
   useSharedValue,
@@ -23,13 +21,11 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { GlassMaterial } from "@/components/glass-material";
-import { GoldAccent } from "@/components/gold-accent";
+import { MotionPressable } from "@/components/motion-pressable";
+import { softFadeIn } from "@/components/motion-presets";
+import { ProfileBmiCard } from "@/components/profile-bmi-card";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { ProfileBmiCard } from "@/components/profile-bmi-card";
-import { ZaymaxWordmark } from "@/components/zaymax-wordmark";
-import { MotionPressable } from "@/components/motion-pressable";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useColors } from "@/hooks/use-colors";
 import { useGlassPreferences } from "@/lib/glass-preferences";
@@ -588,6 +584,8 @@ export default function JournalScreen() {
   const selectedDayLabels = WEEKDAYS.filter((day) =>
     trainingDays.includes(day.value),
   ).map((day) => t(day.de, day.en, day.pl));
+  const hasDraft = draft.trim().length > 0;
+  const surface = ZAYMAX_DESIGN.colors.surface;
 
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
@@ -604,169 +602,50 @@ export default function JournalScreen() {
         contentContainerStyle={{ paddingBottom: 128, flexGrow: 1 }}
         ListHeaderComponent={
           <>
-            <View className="pt-3 pb-6">
-              <ZaymaxWordmark />
-              <View>
-                <Text
-                  className="mt-1 text-foreground"
-                  style={ZAYMAX_DESIGN.typography.pageTitle}
-                >
-                  {t("Tagebuch", "Journal")}
-                </Text>
-                <Text
-                  className="mt-2 text-muted"
-                  style={ZAYMAX_DESIGN.typography.body}
-                >
-                  {t(
-                    "Deine Trainingstage und Gedanken für Training oder Leben.",
-                    "Your training days and thoughts for workouts or life.",
-                  )}
-                </Text>
-              </View>
-            </View>
-
-            <ProfileBmiCard />
-
             <View
-              className="bg-surface p-[18px]"
-              style={{
-                position: "relative",
-                overflow: "hidden",
-                borderWidth: 1,
-                borderColor: colors.border,
-                borderRadius: ZAYMAX_DESIGN.radius.card,
-                borderCurve: "continuous",
-                backgroundColor: "transparent",
-                ...ZAYMAX_DESIGN.shadow,
-              }}
+              testID="journal-header"
+              style={{ paddingTop: 12, paddingBottom: 16 }}
             >
-              <GlassMaterial intensity={26} />
-              <View className="flex-row items-start justify-between">
-                <View className="flex-1 pr-3">
-                  <View className="flex-row items-center gap-2">
-                    <Text
-                      className="text-muted"
-                      style={{
-                        ...ZAYMAX_DESIGN.typography.eyebrow,
-                        flexShrink: 1,
-                      }}
-                    >
-                      {t("TRAININGSWOCHE", "TRAINING WEEK")}
-                    </Text>
-                    <GoldAccent />
-                  </View>
-                  <Text
-                    className="mt-2 text-foreground"
-                    style={ZAYMAX_DESIGN.typography.sectionTitle}
-                  >
-                    {t("Deine Trainingstage", "Your training days")}
-                  </Text>
-                </View>
-                <IconSymbol name="calendar" size={23} color={colors.primary} />
-              </View>
-              <View className="mt-4 flex-row flex-wrap gap-2">
-                {WEEKDAYS.map((day) => {
-                  const selected = trainingDays.includes(day.value);
-                  return (
-                    <View
-                      key={day.value}
-                      style={{
-                        minWidth: 37,
-                        borderRadius: ZAYMAX_DESIGN.radius.round,
-                        borderCurve: "continuous",
-                        borderWidth: 1,
-                        borderColor: selected ? colors.primary : colors.border,
-                        backgroundColor: selected
-                          ? colors.primary
-                          : colors.background,
-                        paddingHorizontal: 9,
-                        paddingVertical: 8,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          textAlign: "center",
-                          color: selected ? colors.background : colors.muted,
-                          fontSize: 11,
-                          fontWeight: "600",
-                        }}
-                      >
-                        {t(day.deShort, day.enShort, day.plShort)}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
               <Text
-                className="mt-3 text-muted"
-                style={ZAYMAX_DESIGN.typography.body}
+                testID="journal-date"
+                style={{
+                  ...ZAYMAX_DESIGN.typography.caption,
+                  color: colors.muted,
+                }}
               >
-                {selectedDayLabels.length
-                  ? selectedDayLabels.join(" · ")
-                  : t(
-                      "Noch keine Trainingstage ausgewählt.",
-                      "No training days selected yet.",
-                    )}
+                {formatToday(locale)}
               </Text>
-              <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={t(
-                  "Trainingstage auswählen",
-                  "Select training days",
-                )}
-                onPress={openDaySelection}
-                style={({ pressed }) => [
-                  {
-                    marginTop: 16,
-                    borderRadius: ZAYMAX_DESIGN.radius.round,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
-                    paddingVertical: 13,
-                    paddingHorizontal: 12,
-                    opacity: pressed ? 0.6 : 1,
-                  },
-                ]}
+              <Text
+                accessibilityRole="header"
+                style={{
+                  ...ZAYMAX_DESIGN.typography.pageTitle,
+                  color: colors.foreground,
+                  marginTop: 2,
+                }}
               >
-                <Text
-                  className="text-center"
-                  style={{
-                    ...ZAYMAX_DESIGN.typography.button,
-                    color: colors.primary,
-                  }}
-                >
-                  {t("Tage auswählen", "Select days")}
-                </Text>
-              </MotionPressable>
+                {t("Tagebuch", "Journal", "Dziennik")}
+              </Text>
             </View>
 
             <Animated.View
-              entering={
-                reduceMotion
-                  ? undefined
-                  : FadeIn.duration(ZAYMAX_DESIGN.motion.quick)
-              }
+              testID="journal-composer"
+              entering={softFadeIn(reduceMotion)}
               style={{
-                marginTop: 16,
                 padding: 18,
-                position: "relative",
-                overflow: "hidden",
-                borderWidth: 1,
-                borderColor: colors.border,
-                borderRadius: ZAYMAX_DESIGN.radius.card,
+                borderRadius: ZAYMAX_DESIGN.radius.hero,
                 borderCurve: "continuous",
-                backgroundColor: "transparent",
+                backgroundColor: surface,
               }}
             >
-              <GlassMaterial intensity={24} />
               <Text
-                className="text-muted"
-                style={ZAYMAX_DESIGN.typography.eyebrow}
+                style={{
+                  ...ZAYMAX_DESIGN.typography.eyebrow,
+                  color: colors.muted,
+                }}
               >
                 {editingId
-                  ? t("EINTRAG BEARBEITEN", "EDIT ENTRY")
-                  : t("NEUER EINTRAG", "NEW ENTRY")}
+                  ? t("Eintrag bearbeiten", "Edit entry", "Edytuj wpis")
+                  : t("Neuer Eintrag", "New entry", "Nowy wpis")}
               </Text>
               <TextInput
                 accessibilityLabel={
@@ -790,14 +669,14 @@ export default function JournalScreen() {
                 placeholder={t(
                   "Was möchtest du festhalten?",
                   "What would you like to remember?",
+                  "Co chcesz zapisać?",
                 )}
                 placeholderTextColor={colors.muted}
+                selectionColor={ZAYMAX_DESIGN.colors.accent}
                 multiline
                 style={{
                   minHeight: 96,
-                  marginTop: 12,
-                  borderWidth: 1,
-                  borderColor: colors.border,
+                  marginTop: 10,
                   borderRadius: ZAYMAX_DESIGN.radius.input,
                   borderCurve: "continuous",
                   backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
@@ -810,255 +689,416 @@ export default function JournalScreen() {
                 }}
               />
               <View
-                className="mt-3 flex-row justify-end gap-2"
-                style={{ flexWrap: "wrap" }}
+                style={{
+                  marginTop: 14,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                }}
               >
                 {editingId ? (
                   <MotionPressable
+                    testID="journal-cancel-edit"
                     accessibilityRole="button"
                     onPress={cancelEdit}
-                    style={({ pressed }) => [
-                      {
-                        borderRadius: ZAYMAX_DESIGN.radius.round,
-                        borderCurve: "continuous",
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                        paddingHorizontal: 15,
-                        paddingVertical: 11,
-                        minHeight: 44,
-                        maxWidth: "100%",
-                        opacity: pressed ? 0.6 : 1,
-                      },
-                    ]}
+                    style={({ pressed }) => ({
+                      minHeight: 50,
+                      flexShrink: 0,
+                      paddingHorizontal: 16,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: ZAYMAX_DESIGN.radius.round,
+                      borderCurve: "continuous",
+                      backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+                      opacity: pressed ? 0.6 : 1,
+                    })}
                   >
-                    <Text className="font-bold text-muted">
-                      {t("Abbrechen", "Cancel")}
+                    <Text
+                      style={{
+                        ...ZAYMAX_DESIGN.typography.button,
+                        color: colors.foreground,
+                      }}
+                    >
+                      {t("Abbrechen", "Cancel", "Anuluj")}
                     </Text>
                   </MotionPressable>
                 ) : null}
                 <MotionPressable
+                  testID="journal-save"
+                  pressFeel="emphasis"
                   accessibilityRole="button"
                   accessibilityLabel={
                     editingId
                       ? t("Tagebucheintrag speichern", "Save journal entry")
                       : t("Tagebucheintrag hinzufügen", "Add journal entry")
                   }
+                  accessibilityState={{ disabled: !hasDraft }}
                   onPress={() => void saveDraft()}
-                  style={({ pressed }) => [
-                    {
-                      borderRadius: ZAYMAX_DESIGN.radius.round,
-                      borderCurve: "continuous",
-                      backgroundColor: ZAYMAX_DESIGN.colors.action,
-                      paddingHorizontal: 18,
-                      paddingVertical: 11,
-                      minHeight: 44,
-                      maxWidth: "100%",
-                      opacity: pressed ? 0.7 : 1,
-                    },
-                  ]}
+                  style={({ pressed }) => ({
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 50,
+                    paddingHorizontal: 16,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: ZAYMAX_DESIGN.radius.round,
+                    borderCurve: "continuous",
+                    backgroundColor: ZAYMAX_DESIGN.colors.action,
+                    opacity: !hasDraft ? 0.45 : pressed ? 0.82 : 1,
+                  })}
                 >
                   <Text
-                    className="text-background"
-                    style={ZAYMAX_DESIGN.typography.button}
+                    style={{
+                      ...ZAYMAX_DESIGN.typography.button,
+                      color: ZAYMAX_DESIGN.colors.onAction,
+                      textAlign: "center",
+                    }}
                   >
                     {editingId
-                      ? t("Speichern", "Save")
-                      : t("Hinzufügen", "Add")}
+                      ? t("Speichern", "Save", "Zapisz")
+                      : t("Hinzufügen", "Add", "Dodaj")}
                   </Text>
                 </MotionPressable>
               </View>
             </Animated.View>
-            <Text
-              className="mt-7 mb-3 text-foreground"
-              style={ZAYMAX_DESIGN.typography.sectionTitle}
+
+            <MotionPressable
+              testID="journal-training-week"
+              accessibilityRole="button"
+              accessibilityLabel={t(
+                "Trainingstage auswählen",
+                "Select training days",
+              )}
+              accessibilityValue={{
+                text: selectedDayLabels.length
+                  ? selectedDayLabels.join(", ")
+                  : t(
+                      "Noch keine Trainingstage ausgewählt.",
+                      "No training days selected yet.",
+                    ),
+              }}
+              onPress={openDaySelection}
+              style={({ pressed }) => ({
+                marginTop: 12,
+                paddingHorizontal: 16,
+                paddingTop: 14,
+                paddingBottom: 16,
+                borderRadius: ZAYMAX_DESIGN.radius.card,
+                borderCurve: "continuous",
+                backgroundColor: surface,
+                opacity: pressed ? 0.7 : 1,
+              })}
             >
-              {t("Meine Einträge", "My entries")}
-            </Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.body,
+                    flex: 1,
+                    minWidth: 0,
+                    fontWeight: "600",
+                    color: colors.foreground,
+                  }}
+                >
+                  {t("Trainingstage", "Training days", "Dni treningowe")}
+                </Text>
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.caption,
+                    flexShrink: 0,
+                    color: colors.muted,
+                  }}
+                >
+                  {t("Ändern", "Change", "Zmień")} ›
+                </Text>
+              </View>
+              <View
+                style={{ marginTop: 12, flexDirection: "row", gap: 6 }}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                {WEEKDAYS.map((day) => {
+                  const selected = trainingDays.includes(day.value);
+                  return (
+                    <View
+                      key={day.value}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        minHeight: 34,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderRadius: ZAYMAX_DESIGN.radius.round,
+                        borderCurve: "continuous",
+                        backgroundColor: selected
+                          ? ZAYMAX_DESIGN.colors.accentSoft
+                          : ZAYMAX_DESIGN.colors.surfaceSoft,
+                      }}
+                    >
+                      <Text
+                        maxFontSizeMultiplier={1.4}
+                        style={{
+                          ...ZAYMAX_DESIGN.typography.caption,
+                          fontSize: 12,
+                          color: selected
+                            ? ZAYMAX_DESIGN.colors.accent
+                            : colors.muted,
+                        }}
+                      >
+                        {t(day.deShort, day.enShort, day.plShort)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </MotionPressable>
+
+            <View
+              style={{
+                marginTop: 28,
+                marginBottom: 10,
+                flexDirection: "row",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <Text
+                style={{
+                  ...ZAYMAX_DESIGN.typography.sectionTitle,
+                  color: colors.foreground,
+                }}
+              >
+                {t("Meine Einträge", "My entries", "Moje wpisy")}
+              </Text>
+              {reminders.length ? (
+                <Text
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.caption,
+                    color: colors.muted,
+                  }}
+                >
+                  {reminders.length}
+                </Text>
+              ) : null}
+            </View>
           </>
         }
         ListEmptyComponent={
           <View
-            className="flex-1 items-center justify-center border border-border bg-surface/40 p-7"
+            testID="journal-empty"
             style={{
-              borderRadius: ZAYMAX_DESIGN.radius.card,
-              borderCurve: "continuous",
+              alignItems: "center",
+              paddingVertical: 32,
+              paddingHorizontal: 24,
             }}
           >
-            <IconSymbol name="pencil" size={29} color={colors.foreground} />
-            <Text className="mt-4 text-center text-lg font-semibold text-foreground">
-              {t("Dein Tagebuch ist noch leer", "Your journal is still empty")}
+            <IconSymbol name="pencil" size={24} color={colors.muted} />
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                marginTop: 12,
+                textAlign: "center",
+                fontWeight: "600",
+                color: colors.foreground,
+              }}
+            >
+              {t(
+                "Dein Tagebuch ist noch leer",
+                "Your journal is still empty",
+                "Twój dziennik jest jeszcze pusty",
+              )}
             </Text>
-            <Text className="mt-2 text-center leading-5 text-muted">
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                marginTop: 4,
+                textAlign: "center",
+                color: colors.muted,
+              }}
+            >
               {t(
                 "Halte Gedanken fürs Leben oder dein nächstes Training fest.",
                 "Save thoughts for life or your next workout.",
+                "Zapisuj myśli o życiu lub następnym treningu.",
               )}
             </Text>
           </View>
         }
+        ListFooterComponent={
+          <View style={{ marginTop: 28 }}>
+            <ProfileBmiCard />
+          </View>
+        }
         renderItem={({ item, index }) => (
           <Animated.View
-            entering={
-              reduceMotion
-                ? undefined
-                : FadeInDown.delay(Math.min(index * 18, 54)).duration(
-                    ZAYMAX_DESIGN.motion.standard,
-                  )
-            }
+            testID={`journal-entry-${item.id}`}
+            entering={softFadeIn(reduceMotion, Math.min(index * 30, 90))}
             layout={
               reduceMotion
                 ? undefined
-                : Layout.duration(ZAYMAX_DESIGN.motion.quick)
+                : Layout.duration(ZAYMAX_DESIGN.motion.standard)
             }
-            style={{ marginBottom: 10 }}
+            style={{
+              marginBottom: 8,
+              borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderCurve: "continuous",
+              borderWidth: 1,
+              borderColor:
+                editingId === item.id
+                  ? ZAYMAX_DESIGN.colors.borderStrong
+                  : "transparent",
+              backgroundColor: surface,
+              paddingHorizontal: 16,
+              paddingTop: 14,
+              paddingBottom: 12,
+            }}
           >
+            <MotionPressable
+              accessibilityRole="button"
+              accessibilityLabel={`${item.text}. ${formatJournalDate(item.updatedAt, locale)}`}
+              accessibilityHint={t(
+                "Tagebucheintrag bearbeiten",
+                "Edit journal entry",
+                "Edytuj wpis z dziennika",
+              )}
+              onPress={() => beginEdit(item)}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                opacity: pressed ? 0.6 : 1,
+              })}
+            >
+              <Text
+                style={{
+                  ...ZAYMAX_DESIGN.typography.body,
+                  fontSize: 16,
+                  lineHeight: 23,
+                  color: colors.foreground,
+                }}
+              >
+                {item.text}
+              </Text>
+              <Text
+                style={{
+                  ...ZAYMAX_DESIGN.typography.caption,
+                  marginTop: 6,
+                  color: colors.muted,
+                }}
+              >
+                {editingId === item.id
+                  ? `${formatJournalDate(item.updatedAt, locale)} · ${t(
+                      "Wird bearbeitet",
+                      "Editing",
+                      "Edytowany",
+                    )}`
+                  : formatJournalDate(item.updatedAt, locale)}
+              </Text>
+            </MotionPressable>
             <View
               style={{
-                minHeight: 88,
-                position: "relative",
-                overflow: "hidden",
-                borderRadius: ZAYMAX_DESIGN.radius.nested,
-                borderCurve: "continuous",
-                borderWidth: 1,
-                borderColor:
-                  editingId === item.id || item.lockScreenPinned
-                    ? colors.primary
-                    : colors.border,
-                backgroundColor: "transparent",
-                padding: 16,
+                marginTop: 10,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
               }}
             >
-              <GlassMaterial
-                raised={Boolean(item.lockScreenPinned)}
-                intensity={22}
-                radius={ZAYMAX_DESIGN.radius.nested}
-              />
               <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={`${item.text}. ${formatJournalDate(item.updatedAt, locale)}`}
-                accessibilityHint={t(
-                  "Tagebucheintrag bearbeiten",
-                  "Edit journal entry",
-                  "Edytuj wpis z dziennika",
+                accessibilityRole="switch"
+                accessibilityState={{
+                  checked: Boolean(item.lockScreenPinned),
+                  disabled: Boolean(lockScreenBusyId),
+                }}
+                accessibilityLabel={t(
+                  "Notiz für Sperrbildschirm-Widget auswählen",
+                  "Select note for Lock Screen widget",
+                  "Wybierz notatkę dla widżetu ekranu blokady",
                 )}
-                onPress={() => beginEdit(item)}
-                style={({ pressed }) => [{ opacity: pressed ? 0.65 : 1 }]}
+                disabled={Boolean(lockScreenBusyId)}
+                onPress={() => void toggleLockScreenReminder(item)}
+                style={({ pressed }) => ({
+                  minHeight: 44,
+                  flex: 1,
+                  minWidth: 0,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 7,
+                  borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
+                  backgroundColor: item.lockScreenPinned
+                    ? ZAYMAX_DESIGN.colors.accentSoft
+                    : ZAYMAX_DESIGN.colors.surfaceSoft,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  opacity:
+                    lockScreenBusyId === item.id ? 0.45 : pressed ? 0.62 : 1,
+                })}
               >
-                <Text className="text-base leading-6 text-foreground">
-                  {item.text}
-                </Text>
+                <IconSymbol
+                  style={{ flexShrink: 0 }}
+                  name={item.lockScreenPinned ? "pin.fill" : "note.text"}
+                  size={15}
+                  color={
+                    item.lockScreenPinned
+                      ? ZAYMAX_DESIGN.colors.accent
+                      : colors.muted
+                  }
+                />
                 <Text
-                  className="mt-3 text-muted"
-                  style={ZAYMAX_DESIGN.typography.caption}
-                >
-                  {formatJournalDate(item.updatedAt, locale)} ·{" "}
-                  {t(
-                    "Tippen zum Bearbeiten",
-                    "Tap to edit",
-                    "Dotknij, aby edytować",
-                  )}
-                </Text>
-              </MotionPressable>
-              <View className="mt-4 flex-row items-center justify-between gap-3">
-                <MotionPressable
-                  accessibilityRole="switch"
-                  accessibilityState={{
-                    checked: Boolean(item.lockScreenPinned),
-                    disabled: Boolean(lockScreenBusyId),
-                  }}
-                  accessibilityLabel={t(
-                    "Notiz für Sperrbildschirm-Widget auswählen",
-                    "Select note for Lock Screen widget",
-                    "Wybierz notatkę dla widżetu ekranu blokady",
-                  )}
-                  disabled={Boolean(lockScreenBusyId)}
-                  onPress={() => void toggleLockScreenReminder(item)}
-                  style={({ pressed }) => ({
-                    minHeight: 44,
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.caption,
                     flex: 1,
                     minWidth: 0,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 7,
-                    borderRadius: ZAYMAX_DESIGN.radius.round,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
-                    borderColor: item.lockScreenPinned
-                      ? colors.primary
-                      : colors.border,
-                    backgroundColor: item.lockScreenPinned
-                      ? `${colors.primary}20`
-                      : colors.background,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    opacity:
-                      lockScreenBusyId === item.id ? 0.45 : pressed ? 0.62 : 1,
-                  })}
+                    textAlign: "center",
+                    color: item.lockScreenPinned
+                      ? ZAYMAX_DESIGN.colors.accent
+                      : colors.foreground,
+                  }}
                 >
-                  <IconSymbol
-                    style={{ flexShrink: 0 }}
-                    name={item.lockScreenPinned ? "pin.fill" : "note.text"}
-                    size={16}
-                    color={
-                      item.lockScreenPinned ? colors.primary : colors.muted
-                    }
-                  />
-                  <Text
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: "center",
-                      color: item.lockScreenPinned
-                        ? colors.primary
-                        : colors.foreground,
-                      fontSize: 13,
-                      lineHeight: 19,
-                      fontWeight: "600",
-                    }}
-                  >
-                    {item.lockScreenPinned
-                      ? t(
-                          "Für Widget ausgewählt",
-                          "Selected for widget",
-                          "Wybrano do widżetu",
-                        )
-                      : t(
-                          "Im Sperrbildschirm-Widget zeigen",
-                          "Show in Lock Screen widget",
-                          "Pokaż w widżecie ekranu blokady",
-                        )}
-                  </Text>
-                </MotionPressable>
-                <MotionPressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t(
-                    "Tagebucheintrag löschen",
-                    "Delete journal entry",
-                    "Usuń wpis z dziennika",
-                  )}
-                  onPress={() => confirmDelete(item)}
-                  style={({ pressed }) => ({
-                    width: 44,
-                    height: 44,
-                    flexShrink: 0,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: ZAYMAX_DESIGN.radius.round,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    backgroundColor: colors.background,
-                    opacity: pressed ? 0.55 : 1,
-                  })}
-                >
-                  <IconSymbol
-                    name="trash.fill"
-                    size={17}
-                    color={colors.error}
-                  />
-                </MotionPressable>
-              </View>
+                  {item.lockScreenPinned
+                    ? t(
+                        "Für Widget ausgewählt",
+                        "Selected for widget",
+                        "Wybrano do widżetu",
+                      )
+                    : t(
+                        "Im Sperrbildschirm-Widget zeigen",
+                        "Show in Lock Screen widget",
+                        "Pokaż w widżecie ekranu blokady",
+                      )}
+                </Text>
+              </MotionPressable>
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={t(
+                  "Tagebucheintrag löschen",
+                  "Delete journal entry",
+                  "Usuń wpis z dziennika",
+                )}
+                onPress={() => confirmDelete(item)}
+                style={({ pressed }) => ({
+                  width: 44,
+                  height: 44,
+                  flexShrink: 0,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
+                  opacity: pressed ? 0.5 : 1,
+                })}
+              >
+                <IconSymbol
+                  name="trash.fill"
+                  size={17}
+                  color={ZAYMAX_DESIGN.colors.danger}
+                />
+              </MotionPressable>
             </View>
           </Animated.View>
         )}
@@ -1067,7 +1107,7 @@ export default function JournalScreen() {
       <Modal
         visible={dayModalVisible}
         transparent
-        animationType={reduceMotion ? "none" : "fade"}
+        animationType={reduceMotion || Platform.OS === "web" ? "none" : "fade"}
         onRequestClose={closeDaySelection}
       >
         <ScrollView
@@ -1088,45 +1128,40 @@ export default function JournalScreen() {
               width: "100%",
               maxWidth: 480,
               alignSelf: "center",
-              position: "relative",
-              overflow: "hidden",
               borderRadius: ZAYMAX_DESIGN.radius.hero,
               borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: "transparent",
+              backgroundColor: surface,
               padding: 20,
             }}
           >
-            <GlassMaterial
-              raised
-              intensity={32}
-              radius={ZAYMAX_DESIGN.radius.hero}
-            />
             <Text
-              className="text-muted"
-              style={ZAYMAX_DESIGN.typography.eyebrow}
+              accessibilityRole="header"
+              style={{
+                ...ZAYMAX_DESIGN.typography.pageTitle,
+                color: colors.foreground,
+              }}
             >
-              {t("TRAININGSWOCHE", "TRAINING WEEK")}
+              {t("Trainingstage", "Training days", "Dni treningowe")}
             </Text>
             <Text
-              className="mt-2 text-foreground"
-              style={ZAYMAX_DESIGN.typography.pageTitle}
-            >
-              {t("Tage auswählen", "Select days")}
-            </Text>
-            <Text
-              className="mt-2 text-muted"
-              style={ZAYMAX_DESIGN.typography.body}
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                marginTop: 6,
+                color: colors.muted,
+              }}
             >
               {t(
                 "Wähle alle Tage aus, an denen du normalerweise trainieren möchtest.",
                 "Select every day on which you usually want to train.",
+                "Wybierz wszystkie dni, w które zwykle chcesz trenować.",
               )}
             </Text>
             <Text
-              className="mt-2 text-muted"
-              style={ZAYMAX_DESIGN.typography.caption}
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                marginTop: 6,
+                color: colors.muted,
+              }}
             >
               {t(
                 "Dein erster Serienplan beginnt heute. Spätere Änderungen für deine Serie gelten ab morgen – auch wenn du alle Tage abwählst.",
@@ -1134,7 +1169,7 @@ export default function JournalScreen() {
                 "Pierwszy plan serii zaczyna się dziś. Późniejsze zmiany obowiązują od jutra, nawet jeśli odznaczysz wszystkie dni.",
               )}
             </Text>
-            <View className="mt-5 gap-2">
+            <View style={{ marginTop: 18, gap: 6 }}>
               {WEEKDAYS.map((day) => {
                 const selected = pendingDays.includes(day.value);
                 return (
@@ -1144,32 +1179,31 @@ export default function JournalScreen() {
                     accessibilityState={{ checked: selected }}
                     accessibilityLabel={t(day.de, day.en, day.pl)}
                     onPress={() => toggleDay(day.value)}
-                    style={({ pressed }) => [
-                      {
-                        minHeight: 48,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        borderRadius: ZAYMAX_DESIGN.radius.nested,
-                        borderCurve: "continuous",
-                        borderWidth: 1,
-                        borderColor: selected ? colors.primary : colors.border,
-                        backgroundColor: selected
-                          ? colors.primary
-                          : colors.background,
-                        paddingHorizontal: 14,
-                        paddingVertical: 12,
-                        gap: 8,
-                        opacity: pressed ? 0.65 : 1,
-                      },
-                    ]}
+                    style={({ pressed }) => ({
+                      minHeight: 48,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      borderRadius: ZAYMAX_DESIGN.radius.nested,
+                      borderCurve: "continuous",
+                      backgroundColor: selected
+                        ? ZAYMAX_DESIGN.colors.accentSoft
+                        : ZAYMAX_DESIGN.colors.surfaceSoft,
+                      paddingHorizontal: 14,
+                      paddingVertical: 12,
+                      gap: 8,
+                      opacity: pressed ? 0.65 : 1,
+                    })}
                   >
                     <Text
                       style={{
+                        ...ZAYMAX_DESIGN.typography.body,
                         flex: 1,
                         minWidth: 0,
-                        color: selected ? colors.background : colors.foreground,
-                        fontWeight: "600",
+                        fontWeight: "500",
+                        color: selected
+                          ? ZAYMAX_DESIGN.colors.accent
+                          : colors.foreground,
                       }}
                     >
                       {t(day.de, day.en, day.pl)}
@@ -1177,7 +1211,7 @@ export default function JournalScreen() {
                     <Text
                       style={{
                         flexShrink: 0,
-                        color: selected ? colors.background : colors.muted,
+                        color: ZAYMAX_DESIGN.colors.accent,
                         fontSize: 16,
                         fontWeight: "700",
                       }}
@@ -1189,29 +1223,33 @@ export default function JournalScreen() {
               })}
             </View>
             <MotionPressable
+              pressFeel="emphasis"
               accessibilityRole="button"
               accessibilityLabel={t(
                 "Trainingstage bestätigen",
                 "Confirm training days",
               )}
               onPress={() => void confirmDays()}
-              style={({ pressed }) => [
-                {
-                  marginTop: 16,
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  backgroundColor: ZAYMAX_DESIGN.colors.action,
-                  paddingVertical: 14,
-                  paddingHorizontal: 12,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
+              style={({ pressed }) => ({
+                marginTop: 18,
+                minHeight: 52,
+                paddingHorizontal: 16,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: ZAYMAX_DESIGN.radius.round,
+                borderCurve: "continuous",
+                backgroundColor: ZAYMAX_DESIGN.colors.action,
+                opacity: pressed ? 0.82 : 1,
+              })}
             >
               <Text
-                className="text-center text-background"
-                style={ZAYMAX_DESIGN.typography.button}
+                style={{
+                  ...ZAYMAX_DESIGN.typography.button,
+                  color: ZAYMAX_DESIGN.colors.onAction,
+                  textAlign: "center",
+                }}
               >
-                {t("Auswählen", "Select")}
+                {t("Übernehmen", "Apply", "Zastosuj")}
               </Text>
             </MotionPressable>
             <MotionPressable
@@ -1220,21 +1258,23 @@ export default function JournalScreen() {
                 hapticTap();
                 closeDaySelection();
               }}
-              style={({ pressed }) => [
-                {
-                  marginTop: 8,
-                  paddingVertical: 10,
-                  paddingHorizontal: 12,
-                  minHeight: 44,
-                  opacity: pressed ? 0.55 : 1,
-                },
-              ]}
+              style={({ pressed }) => ({
+                marginTop: 6,
+                minHeight: 44,
+                paddingHorizontal: 12,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.55 : 1,
+              })}
             >
               <Text
-                className="text-center text-muted"
-                style={ZAYMAX_DESIGN.typography.button}
+                style={{
+                  ...ZAYMAX_DESIGN.typography.button,
+                  color: colors.muted,
+                  textAlign: "center",
+                }}
               >
-                {t("Abbrechen", "Cancel")}
+                {t("Abbrechen", "Cancel", "Anuluj")}
               </Text>
             </MotionPressable>
           </View>
@@ -1242,6 +1282,14 @@ export default function JournalScreen() {
       </Modal>
     </ScreenContainer>
   );
+}
+
+function formatToday(locale: string) {
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(new Date());
 }
 
 function formatJournalDate(date: string, locale: string) {

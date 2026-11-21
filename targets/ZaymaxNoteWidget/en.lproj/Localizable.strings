@@ -2,3 +2,7 @@
 "widget.description" = "Shows your selected journal note on the Lock Screen.";
 "widget.preview.note" = "Next workout: stay steady and focus on good form.";
 "widget.empty" = "Select a note in Zaymax";
+"activity.set" = "Set";
+"activity.rest" = "Rest";
+"activity.rest.done" = "Rest done";
+"activity.paused" = "paused";

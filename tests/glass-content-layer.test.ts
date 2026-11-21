@@ -10,6 +10,8 @@ describe("content glass paint order", () => {
     );
     expect(source).toContain('zIndex: Platform.OS === "web" ? -1 : undefined');
     expect(source).toContain('pointerEvents="none"');
-    expect(source).toContain('tint="systemUltraThinMaterialDark"');
+    // Fokus: a flat opaque fill instead of a blur material behind content.
+    expect(source).not.toContain("BlurView");
+    expect(source).toContain("ZAYMAX_DESIGN.colors.surface");
   });
 });

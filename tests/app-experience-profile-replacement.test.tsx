@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   loadProfile: vi.fn(),
   saveProfile: vi.fn(),
   appStateListener: vi.fn(),
+  platform: { OS: "ios" },
+  reduceMotion: true,
 }));
 
 vi.mock("react", async (importOriginal) => ({
@@ -37,7 +39,7 @@ vi.mock("react-native", () => ({
   Keyboard: { dismiss: vi.fn() },
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Modal: "Modal",
-  Platform: { OS: "ios" },
+  Platform: mocks.platform,
   ScrollView: "ScrollView",
   StyleSheet: {
     absoluteFill: {},
@@ -95,7 +97,7 @@ vi.mock("@/hooks/use-colors", () => ({
   }),
 }));
 vi.mock("@/lib/glass-preferences", () => ({
-  useGlassPreferences: () => ({ reduceMotion: true }),
+  useGlassPreferences: () => ({ reduceMotion: mocks.reduceMotion }),
 }));
 vi.mock("@/lib/i18n", () => ({
   useLanguage: () => ({ language: "de", t: (de: string) => de }),
@@ -251,6 +253,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  mocks.platform.OS = "ios";
+  mocks.reduceMotion = true;
 });
 
 describe("global profile experience after local-data replacement", () => {
@@ -401,6 +405,57 @@ describe("global profile experience after local-data replacement", () => {
       await saving;
       host.update();
       expect(findAll(host.tree, "Modal")[0]?.props.visible).toBe(false);
+    } finally {
+      host.unmount();
+    }
+  });
+
+  it("closes and persists a skipped onboarding on web without a CSS fade", async () => {
+    // RN Web unmounts a "fade" Modal only after its CSS animationend event.
+    // Hidden panes/background tabs never fire it, so the dialog stayed painted
+    // after "Jetzt überspringen" although the profile was already saved.
+    mocks.platform.OS = "web";
+    mocks.reduceMotion = false;
+    mocks.loadProfile.mockResolvedValue({ onboardingCompleted: false });
+    mocks.saveProfile.mockImplementation(async (profile: UserProfile) => ({
+      ...profile,
+    }));
+    const host = new OverlayHost();
+    try {
+      await flush();
+      host.update();
+      const modals = findAll(host.tree, "Modal");
+      expect(modals[0]?.props.visible).toBe(true);
+      expect(modals.map((modal) => modal.props.animationType)).toEqual([
+        "none",
+        "none",
+      ]);
+
+      const skip = findAll(host.tree, "MotionPressable").find(
+        (entry) => entry.props.accessibilityLabel === "Onboarding überspringen",
+      );
+      await (skip?.props.onPress as () => Promise<void>)();
+      host.update();
+      expect(mocks.saveProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ onboardingCompleted: true }),
+        expect.any(Number),
+      );
+      expect(findAll(host.tree, "Modal")[0]?.props.visible).toBe(false);
+    } finally {
+      host.unmount();
+    }
+  });
+
+  it("keeps the native fade unless reduce motion is requested", async () => {
+    mocks.reduceMotion = false;
+    mocks.loadProfile.mockResolvedValue({ onboardingCompleted: false });
+    const host = new OverlayHost();
+    try {
+      await flush();
+      host.update();
+      expect(
+        findAll(host.tree, "Modal").map((modal) => modal.props.animationType),
+      ).toEqual(["fade", "fade"]);
     } finally {
       host.unmount();
     }

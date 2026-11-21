@@ -11,12 +11,11 @@ import { useFocusEffect, useRouter, type Href } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "@/lib/app-alert";
 
-import { GlassMaterial } from "@/components/glass-material";
 import { GlassButton } from "@/components/glass-button";
-import { GoldAccent } from "@/components/gold-accent";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { MotionPressable } from "@/components/motion-pressable";
+import { AppIconPicker } from "@/components/app-icon-picker";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import {
   LANGUAGE_STORAGE_KEY,
@@ -666,66 +665,69 @@ export default function SettingsScreen() {
     <ScreenContainer className="px-5" containerClassName="bg-background">
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 34 }}
+        contentContainerStyle={{ paddingBottom: 40 }}
       >
-        <View className="flex-row items-start pt-3 pb-5">
-          <View className="flex-1">
-            <View className="flex-row items-center gap-2">
-              <Text
-                className="text-muted"
-                style={ZAYMAX_DESIGN.typography.eyebrow}
-              >
-                ZAYMAX / SYSTEM
-              </Text>
-              <GoldAccent />
-            </View>
+        <View style={{ paddingTop: 12, paddingBottom: 4 }}>
+          <GlassButton
+            accessibilityRole="button"
+            accessibilityLabel={t("Zurück zu Heute", "Back to Today")}
+            onPress={() => {
+              hapticTap();
+              router.replace("/");
+            }}
+            style={{ alignSelf: "flex-start", maxWidth: "100%" }}
+            surfaceStyle={{
+              minHeight: 44,
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <IconSymbol
+              name="chevron.left"
+              size={17}
+              color={colors.foreground}
+            />
             <Text
-              className="mt-1 text-foreground"
-              style={ZAYMAX_DESIGN.typography.pageTitle}
+              testID="settings-back-label"
+              style={[
+                ZAYMAX_DESIGN.typography.body,
+                {
+                  marginLeft: 6,
+                  color: colors.foreground,
+                  fontWeight: "500",
+                  flexShrink: 1,
+                  textAlign: "center",
+                },
+              ]}
             >
-              {t("Einstellungen", "Settings")}
+              {t("Zurück zu Heute", "Back to Today")}
             </Text>
-            <Text
-              className="mt-2 text-muted"
-              style={ZAYMAX_DESIGN.typography.body}
-            >
-              {t(
-                "Passe Zaymax an deinen Rhythmus an.",
-                "Adjust Zaymax to your rhythm.",
-              )}
-            </Text>
-          </View>
+          </GlassButton>
+          <Text
+            accessibilityRole="header"
+            style={{
+              ...ZAYMAX_DESIGN.typography.pageTitle,
+              color: colors.foreground,
+              marginTop: 16,
+            }}
+          >
+            {t("Einstellungen", "Settings")}
+          </Text>
         </View>
 
-        <GlassButton
-          accessibilityRole="button"
-          accessibilityLabel={t("Zurück zu Heute", "Back to Today")}
-          onPress={() => {
-            hapticTap();
-            router.replace("/");
-          }}
-          style={{ marginBottom: 14 }}
-          surfaceStyle={{
-            minHeight: 46,
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
+        <SettingsPanel
+          testID="settings-appearance"
+          title={t("Aussehen", "Appearance", "Wygląd")}
+          colors={colors}
+          style={{ marginTop: 16 }}
         >
-          <IconSymbol name="house.fill" size={18} color={colors.foreground} />
-          <Text
-            testID="settings-back-label"
-            className="ml-2 text-foreground"
-            style={[
-              ZAYMAX_DESIGN.typography.button,
-              { flexShrink: 1, textAlign: "center" },
-            ]}
-          >
-            {t("Zurück zu Heute", "Back to Today")}
-          </Text>
-        </GlassButton>
+          <View style={{ paddingBottom: 8 }}>
+            <AppIconPicker variant="row" />
+          </View>
+        </SettingsPanel>
 
         <SettingsPanel
           title={t("App-Sprache", "App language")}
@@ -738,7 +740,7 @@ export default function SettingsScreen() {
           <View
             testID="settings-language-options"
             style={{
-              marginTop: 12,
+              paddingVertical: 12,
               flexDirection: "row",
               flexWrap: "wrap",
               gap: 8,
@@ -758,21 +760,15 @@ export default function SettingsScreen() {
                   disabled={settingsControlsDisabled}
                   onPress={() => void chooseLanguage(option.value)}
                   style={({ pressed }) => [
+                    choiceStyle(active),
                     {
                       flexGrow: 1,
                       flexBasis: 72 * fontScale,
                       minWidth: 0,
                       maxWidth: "100%",
-                      minHeight: 64,
+                      minHeight: 56,
                       paddingHorizontal: 4,
-                      paddingVertical: 10,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: 1,
-                      borderColor: active ? colors.primary : colors.border,
-                      backgroundColor: active
-                        ? colors.primary
-                        : colors.background,
+                      paddingVertical: 8,
                       borderRadius: ZAYMAX_DESIGN.radius.nested,
                       borderCurve: "continuous",
                       opacity: settingsControlsDisabled
@@ -785,8 +781,8 @@ export default function SettingsScreen() {
                 >
                   <Text
                     style={{
-                      color: active ? colors.background : colors.foreground,
                       ...ZAYMAX_DESIGN.typography.button,
+                      color: active ? colors.foreground : colors.muted,
                       textAlign: "center",
                     }}
                   >
@@ -794,11 +790,9 @@ export default function SettingsScreen() {
                   </Text>
                   <Text
                     style={{
+                      ...ZAYMAX_DESIGN.typography.caption,
                       marginTop: 2,
-                      color: active ? colors.background : colors.muted,
-                      fontSize: 12,
-                      lineHeight: 18,
-                      fontWeight: "500",
+                      color: active ? ZAYMAX_DESIGN.colors.accent : colors.muted,
                       textAlign: "center",
                     }}
                   >
@@ -816,7 +810,6 @@ export default function SettingsScreen() {
           testID="settings-training-group"
           title={t("Training", "Training", "Trening")}
           colors={colors}
-          style={{ marginTop: 14 }}
         >
           <SettingsToggle
             testID="settings-rest-timer-toggle"
@@ -835,7 +828,8 @@ export default function SettingsScreen() {
             }
             colors={colors}
           />
-          <View style={{ marginTop: 14 }}>
+          <View style={rowDivider(colors.border)} />
+          <View style={{ paddingVertical: 12 }}>
             <View
               style={{
                 flexDirection: "row",
@@ -846,26 +840,20 @@ export default function SettingsScreen() {
                 rowGap: 4,
               }}
             >
-              <Text
-                className="text-foreground"
-                style={ZAYMAX_DESIGN.typography.button}
-              >
+              <Text style={rowLabelStyle(colors)}>
                 {t("Pausenzeit", "Rest time")}
               </Text>
               <Text
-                className="text-muted"
                 style={{
                   ...ZAYMAX_DESIGN.typography.caption,
+                  color: colors.muted,
                   fontVariant: ["tabular-nums"],
                 }}
               >
                 {formatRest(restSeconds)}
               </Text>
             </View>
-            <Text
-              className="mt-1 text-muted"
-              style={ZAYMAX_DESIGN.typography.caption}
-            >
+            <Text style={rowDetailStyle(colors)}>
               {t(
                 feedbackSettings.restTimerEnabled
                   ? "Wird im aktiven Training verwendet."
@@ -878,154 +866,133 @@ export default function SettingsScreen() {
                   : "Pozostaje zapisany, gdy minutnik jest wyłączony.",
               )}
             </Text>
-          </View>
-          <View
-            testID="settings-rest-options"
-            style={{
-              marginTop: 10,
-              flexDirection: "row",
-              flexWrap: "wrap",
-              gap: 6,
-            }}
-          >
-            {restOptions.map((seconds) => {
-              const active = restSeconds === seconds;
-              return (
-                <MotionPressable
-                  key={seconds}
-                  accessibilityRole="radio"
-                  accessibilityState={{
-                    checked: active,
-                    disabled:
-                      feedbackControlsDisabled ||
-                      !feedbackSettings.restTimerEnabled,
-                  }}
-                  accessibilityLabel={`${t("Pausenzeit", "Rest time", "Czas przerwy")} ${formatRest(seconds)}`}
-                  disabled={
-                    feedbackControlsDisabled ||
-                    !feedbackSettings.restTimerEnabled
-                  }
-                  onPress={() => void chooseRest(seconds)}
-                  style={({ pressed }) => [
-                    {
-                      minWidth: 44,
-                      minHeight: 44,
-                      flexGrow: 1,
-                      flexBasis: 44 * fontScale,
-                      maxWidth: "100%",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: 1,
-                      borderColor: active ? colors.primary : colors.border,
-                      backgroundColor: active
-                        ? colors.primary
-                        : colors.background,
-                      borderRadius: ZAYMAX_DESIGN.radius.round,
-                      borderCurve: "continuous",
-                      paddingVertical: 10,
-                      opacity:
+            <View
+              testID="settings-rest-options"
+              style={{
+                marginTop: 12,
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 6,
+              }}
+            >
+              {restOptions.map((seconds) => {
+                const active = restSeconds === seconds;
+                return (
+                  <MotionPressable
+                    key={seconds}
+                    accessibilityRole="radio"
+                    accessibilityState={{
+                      checked: active,
+                      disabled:
                         feedbackControlsDisabled ||
-                        !feedbackSettings.restTimerEnabled
-                          ? 0.45
-                          : pressed
-                            ? 0.7
-                            : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: active ? colors.background : colors.foreground,
-                      fontSize: 14,
-                      lineHeight: 20,
-                      fontWeight: "600",
-                      fontVariant: ["tabular-nums"],
-                      textAlign: "center",
+                        !feedbackSettings.restTimerEnabled,
                     }}
+                    accessibilityLabel={`${t("Pausenzeit", "Rest time", "Czas przerwy")} ${formatRest(seconds)}`}
+                    disabled={
+                      feedbackControlsDisabled ||
+                      !feedbackSettings.restTimerEnabled
+                    }
+                    onPress={() => void chooseRest(seconds)}
+                    style={({ pressed }) => [
+                      choiceStyle(active),
+                      {
+                        minWidth: 44,
+                        minHeight: 44,
+                        flexGrow: 1,
+                        flexBasis: 44 * fontScale,
+                        maxWidth: "100%",
+                        paddingVertical: 10,
+                        opacity:
+                          feedbackControlsDisabled ||
+                          !feedbackSettings.restTimerEnabled
+                            ? 0.45
+                            : pressed
+                              ? 0.7
+                              : 1,
+                      },
+                    ]}
                   >
-                    {formatRest(seconds).replace(" min", "")}
-                  </Text>
-                </MotionPressable>
-              );
-            })}
+                    <Text
+                      style={{
+                        color: active ? colors.foreground : colors.muted,
+                        fontSize: 14,
+                        lineHeight: 20,
+                        fontWeight: "600",
+                        fontVariant: ["tabular-nums"],
+                        textAlign: "center",
+                      }}
+                    >
+                      {formatRest(seconds).replace(" min", "")}
+                    </Text>
+                  </MotionPressable>
+                );
+              })}
+            </View>
           </View>
           <View
             testID="settings-training-divider"
             style={{
               height: StyleSheet.hairlineWidth,
               backgroundColor: colors.border,
-              marginVertical: 16,
             }}
           />
-          <Text
-            className="text-foreground"
-            style={ZAYMAX_DESIGN.typography.button}
-          >
-            {t("Gewichtseinheit", "Weight unit")}
-          </Text>
-          <Text
-            className="mt-1 text-muted"
-            style={ZAYMAX_DESIGN.typography.caption}
-          >
-            {t(
-              "Wird im Editor, Training und Verlauf angezeigt.",
-              "Shown in the editor, workout and history.",
-            )}
-          </Text>
-          <View
-            testID="settings-unit-options"
-            style={{ marginTop: 10, flexDirection: "row", gap: 8 }}
-          >
-            {(["kg", "lbs"] as WeightUnit[]).map((unit) => {
-              const active = weightUnit === unit;
-              return (
-                <MotionPressable
-                  key={unit}
-                  accessibilityRole="radio"
-                  accessibilityState={{
-                    checked: active,
-                    disabled: settingsControlsDisabled,
-                  }}
-                  accessibilityLabel={
-                    unit === "kg"
-                      ? t("Kilogramm", "Kilograms", "Kilogramy")
-                      : t("Pfund", "Pounds", "Funty")
-                  }
-                  disabled={settingsControlsDisabled}
-                  onPress={() => void chooseUnit(unit)}
-                  style={({ pressed }) => [
-                    {
-                      flex: 1,
-                      minHeight: 44,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: 1,
-                      borderColor: active ? colors.primary : colors.border,
-                      backgroundColor: active
-                        ? colors.primary
-                        : colors.background,
-                      borderRadius: ZAYMAX_DESIGN.radius.round,
-                      borderCurve: "continuous",
-                      paddingVertical: 10,
-                      opacity: settingsControlsDisabled
-                        ? 0.45
-                        : pressed
-                          ? 0.7
-                          : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: active ? colors.background : colors.foreground,
-                      ...ZAYMAX_DESIGN.typography.button,
+          <View style={{ paddingVertical: 12 }}>
+            <Text style={rowLabelStyle(colors)}>
+              {t("Gewichtseinheit", "Weight unit")}
+            </Text>
+            <Text style={rowDetailStyle(colors)}>
+              {t(
+                "Wird im Editor, Training und Verlauf angezeigt.",
+                "Shown in the editor, workout and history.",
+              )}
+            </Text>
+            <View
+              testID="settings-unit-options"
+              style={{ marginTop: 12, flexDirection: "row", gap: 6 }}
+            >
+              {(["kg", "lbs"] as WeightUnit[]).map((unit) => {
+                const active = weightUnit === unit;
+                return (
+                  <MotionPressable
+                    key={unit}
+                    accessibilityRole="radio"
+                    accessibilityState={{
+                      checked: active,
+                      disabled: settingsControlsDisabled,
                     }}
+                    accessibilityLabel={
+                      unit === "kg"
+                        ? t("Kilogramm", "Kilograms", "Kilogramy")
+                        : t("Pfund", "Pounds", "Funty")
+                    }
+                    disabled={settingsControlsDisabled}
+                    onPress={() => void chooseUnit(unit)}
+                    style={({ pressed }) => [
+                      choiceStyle(active),
+                      {
+                        flex: 1,
+                        minHeight: 44,
+                        paddingVertical: 10,
+                        opacity: settingsControlsDisabled
+                          ? 0.45
+                          : pressed
+                            ? 0.7
+                            : 1,
+                      },
+                    ]}
                   >
-                    {unit}
-                  </Text>
-                </MotionPressable>
-              );
-            })}
+                    <Text
+                      style={{
+                        ...ZAYMAX_DESIGN.typography.button,
+                        color: active ? colors.foreground : colors.muted,
+                      }}
+                    >
+                      {unit}
+                    </Text>
+                  </MotionPressable>
+                );
+              })}
+            </View>
           </View>
         </SettingsPanel>
 
@@ -1038,7 +1005,6 @@ export default function SettingsScreen() {
             "Subtelne sygnały ważnych momentów treningu.",
           )}
           colors={colors}
-          style={{ marginTop: 14 }}
         >
           <SettingsToggle
             testID="settings-sounds-toggle"
@@ -1057,13 +1023,7 @@ export default function SettingsScreen() {
             }
             colors={colors}
           />
-
-          <View
-            style={{
-              height: StyleSheet.hairlineWidth,
-              backgroundColor: colors.border,
-            }}
-          />
+          <View style={rowDivider(colors.border)} />
           <SettingsToggle
             testID="settings-haptics-toggle"
             label={t(
@@ -1086,35 +1046,30 @@ export default function SettingsScreen() {
             colors={colors}
           />
 
-          <View style={settingsDivider(colors.border)} />
-          <Text
-            className="text-foreground"
-            style={ZAYMAX_DESIGN.typography.button}
-          >
-            {t("Klangwelt", "Sound theme", "Motyw dźwiękowy")}
-          </Text>
-          <Text
-            className="mt-1 text-muted"
-            style={ZAYMAX_DESIGN.typography.caption}
-          >
-            {t(
-              "Drei sanfte Klangwelten. Höre dir den jeweiligen Pausenhinweis an.",
-              "Three gentle sound themes. Preview each rest reminder.",
-              "Trzy łagodne motywy. Odsłuchaj przypomnienie o końcu przerwy.",
-            )}
-          </Text>
-          <Text
-            testID="settings-sound-system-hint"
-            className="mt-1 text-muted"
-            style={ZAYMAX_DESIGN.typography.caption}
-          >
-            {t(
-              "Die Vorschau folgt Lautstärke und Stummmodus deines iPhones.",
-              "Previews follow your iPhone volume and Silent Mode.",
-              "Podgląd respektuje głośność i tryb cichy iPhone’a.",
-            )}
-          </Text>
-          <View testID="settings-sound-themes" style={{ marginTop: 10 }}>
+          <View style={rowDivider(colors.border)} />
+          <View style={{ paddingTop: 12 }}>
+            <Text style={rowLabelStyle(colors)}>
+              {t("Klangwelt", "Sound theme", "Motyw dźwiękowy")}
+            </Text>
+            <Text style={rowDetailStyle(colors)}>
+              {t(
+                "Drei sanfte Klangwelten. Höre dir den jeweiligen Pausenhinweis an.",
+                "Three gentle sound themes. Preview each rest reminder.",
+                "Trzy łagodne motywy. Odsłuchaj przypomnienie o końcu przerwy.",
+              )}
+            </Text>
+            <Text
+              testID="settings-sound-system-hint"
+              style={rowDetailStyle(colors)}
+            >
+              {t(
+                "Die Vorschau folgt Lautstärke und Stummmodus deines iPhones.",
+                "Previews follow your iPhone volume and Silent Mode.",
+                "Podgląd respektuje głośność i tryb cichy iPhone’a.",
+              )}
+            </Text>
+          </View>
+          <View testID="settings-sound-themes" style={{ marginTop: 4 }}>
             {(["silk", "bloom", "glass"] as SoundTheme[]).map((theme) => {
               const active = feedbackSettings.soundTheme === theme;
               const label =
@@ -1172,7 +1127,7 @@ export default function SettingsScreen() {
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 10,
-                      paddingVertical: 12,
+                      paddingVertical: 10,
                       backgroundColor: "transparent",
                       opacity: feedbackControlsDisabled
                         ? 0.45
@@ -1181,23 +1136,6 @@ export default function SettingsScreen() {
                           : 1,
                     })}
                   >
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text
-                        className="text-foreground"
-                        style={ZAYMAX_DESIGN.typography.button}
-                      >
-                        {label}
-                      </Text>
-                      <Text
-                        className="text-muted"
-                        style={ZAYMAX_DESIGN.typography.caption}
-                      >
-                        {description}
-                        {active
-                          ? ` · ${t("Ausgewählt", "Selected", "Wybrano")}`
-                          : ""}
-                      </Text>
-                    </View>
                     <View
                       pointerEvents="none"
                       style={{ width: 20, flexShrink: 0 }}
@@ -1205,10 +1143,24 @@ export default function SettingsScreen() {
                       {active ? (
                         <IconSymbol
                           name="checkmark.circle.fill"
-                          size={17}
-                          color={colors.foreground}
+                          size={18}
+                          color={ZAYMAX_DESIGN.colors.accent}
                         />
                       ) : null}
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={rowLabelStyle(colors)}>{label}</Text>
+                      <Text
+                        style={{
+                          ...ZAYMAX_DESIGN.typography.caption,
+                          color: colors.muted,
+                        }}
+                      >
+                        {description}
+                        {active
+                          ? ` · ${t("Ausgewählt", "Selected", "Wybrano")}`
+                          : ""}
+                      </Text>
                     </View>
                   </MotionPressable>
                   <MotionPressable
@@ -1234,9 +1186,7 @@ export default function SettingsScreen() {
                       justifyContent: "center",
                       borderRadius: ZAYMAX_DESIGN.radius.round,
                       borderCurve: "continuous",
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                      backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
+                      backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
                       opacity: feedbackControlsDisabled
                         ? 0.45
                         : pressed
@@ -1246,7 +1196,7 @@ export default function SettingsScreen() {
                   >
                     <IconSymbol
                       name="play.fill"
-                      size={19}
+                      size={16}
                       color={colors.foreground}
                     />
                   </MotionPressable>
@@ -1255,14 +1205,11 @@ export default function SettingsScreen() {
             })}
           </View>
 
-          <View style={settingsDivider(colors.border)} />
-          <Text
-            className="text-foreground"
-            style={ZAYMAX_DESIGN.typography.button}
-          >
+          <View style={rowDivider(colors.border)} />
+          <Text style={{ ...rowLabelStyle(colors), paddingTop: 12 }}>
             {t("Erweitert", "Advanced", "Zaawansowane")}
           </Text>
-          <View testID="settings-sound-events" style={{ marginTop: 4, gap: 2 }}>
+          <View testID="settings-sound-events" style={{ gap: 0 }}>
             <SettingsToggle
               label={t(
                 "Satz abgeschlossen",
@@ -1359,69 +1306,53 @@ export default function SettingsScreen() {
             "Save all Zaymax data as a file or restore it on a new phone.",
           )}
           colors={colors}
-          style={{ marginTop: 14 }}
         >
-          <View style={{ marginTop: 12, gap: 8 }}>
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: backupBusy, busy: backupBusy }}
-              accessibilityLabel={t(
-                "Backup-Datei erstellen",
-                "Create backup file",
-              )}
-              disabled={backupBusy}
-              onPress={() => void exportData()}
-              style={({ pressed }) => [
-                {
-                  minHeight: 46,
-                  paddingVertical: 10,
-                  paddingHorizontal: 12,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  backgroundColor: ZAYMAX_DESIGN.colors.action,
-                  opacity: backupBusy ? 0.45 : pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <Text
-                className="text-background"
-                style={ZAYMAX_DESIGN.typography.button}
-              >
-                {t("Backup speichern", "Save backup")}
-              </Text>
-            </MotionPressable>
-            <MotionPressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: backupBusy, busy: backupBusy }}
-              accessibilityLabel={t("Backup-Datei laden", "Load backup file")}
-              disabled={backupBusy}
-              onPress={() => void importData()}
-              style={({ pressed }) => [
-                {
-                  minHeight: 46,
-                  paddingVertical: 10,
-                  paddingHorizontal: 12,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: ZAYMAX_DESIGN.radius.round,
-                  borderCurve: "continuous",
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  backgroundColor: colors.background,
-                  opacity: backupBusy ? 0.45 : pressed ? 0.62 : 1,
-                },
-              ]}
-            >
-              <Text
-                className="text-foreground"
-                style={ZAYMAX_DESIGN.typography.button}
-              >
-                {t("Backup laden", "Load backup")}
-              </Text>
-            </MotionPressable>
-          </View>
+          <MotionPressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: backupBusy, busy: backupBusy }}
+            accessibilityLabel={t(
+              "Backup-Datei erstellen",
+              "Create backup file",
+            )}
+            disabled={backupBusy}
+            onPress={() => void exportData()}
+            style={({ pressed }) => [
+              listRowStyle,
+              { minHeight: 52, opacity: backupBusy ? 0.45 : pressed ? 0.6 : 1 },
+            ]}
+          >
+            <IconSymbol
+              name="square.and.arrow.up"
+              size={18}
+              color={colors.foreground}
+            />
+            <Text style={{ ...rowLabelStyle(colors), flex: 1 }}>
+              {t("Backup speichern", "Save backup")}
+            </Text>
+            <IconSymbol name="chevron.right" size={14} color={colors.muted} />
+          </MotionPressable>
+          <View style={rowDivider(colors.border)} />
+          <MotionPressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: backupBusy, busy: backupBusy }}
+            accessibilityLabel={t("Backup-Datei laden", "Load backup file")}
+            disabled={backupBusy}
+            onPress={() => void importData()}
+            style={({ pressed }) => [
+              listRowStyle,
+              { minHeight: 52, opacity: backupBusy ? 0.45 : pressed ? 0.6 : 1 },
+            ]}
+          >
+            <IconSymbol
+              name="arrow.counterclockwise"
+              size={18}
+              color={colors.foreground}
+            />
+            <Text style={{ ...rowLabelStyle(colors), flex: 1 }}>
+              {t("Backup laden", "Load backup")}
+            </Text>
+            <IconSymbol name="chevron.right" size={14} color={colors.muted} />
+          </MotionPressable>
         </SettingsPanel>
 
         <MotionPressable
@@ -1436,51 +1367,30 @@ export default function SettingsScreen() {
             router.push("/privacy" as Href);
           }}
           style={({ pressed }) => [
+            listRowStyle,
             {
-              marginTop: 14,
-              minHeight: 72,
-              flexDirection: "row",
-              alignItems: "center",
-              position: "relative",
-              overflow: "hidden",
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: "transparent",
-              padding: 16,
+              marginTop: 28,
+              minHeight: 64,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              backgroundColor: ZAYMAX_DESIGN.colors.surface,
               borderRadius: ZAYMAX_DESIGN.radius.card,
               borderCurve: "continuous",
-              ...ZAYMAX_DESIGN.shadow,
               opacity: pressed ? 0.65 : 1,
             },
           ]}
         >
-          <GlassMaterial intensity={22} />
-          <View
-            style={{
-              width: 40,
-              height: 40,
-              flexShrink: 0,
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: ZAYMAX_DESIGN.radius.round,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
-            }}
-          >
-            <IconSymbol name="lock.fill" size={18} color={colors.foreground} />
-          </View>
-          <View className="mx-3 flex-1">
-            <Text
-              className="text-foreground"
-              style={ZAYMAX_DESIGN.typography.button}
-            >
+          <IconSymbol name="lock.fill" size={18} color={colors.foreground} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={rowLabelStyle(colors)}>
               {t("Datenschutz & Hilfe", "Privacy & help")}
             </Text>
             <Text
-              className="mt-1 text-muted"
-              style={ZAYMAX_DESIGN.typography.caption}
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                color: colors.muted,
+                marginTop: 2,
+              }}
             >
               {t(
                 "Lokale Daten, Löschung, Backup und Gesundheitshinweise.",
@@ -1488,7 +1398,7 @@ export default function SettingsScreen() {
               )}
             </Text>
           </View>
-          <IconSymbol name="chevron.right" size={18} color={colors.muted} />
+          <IconSymbol name="chevron.right" size={14} color={colors.muted} />
         </MotionPressable>
 
         <MotionPressable
@@ -1502,35 +1412,53 @@ export default function SettingsScreen() {
           disabled={backupBusy}
           onPress={clearData}
           style={({ pressed }) => [
+            listRowStyle,
             {
               marginTop: 14,
-              minHeight: 44,
-              borderWidth: 1,
-              borderColor: ZAYMAX_DESIGN.colors.danger,
+              minHeight: 64,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
               backgroundColor: ZAYMAX_DESIGN.colors.dangerSoft,
-              padding: 16,
               borderRadius: ZAYMAX_DESIGN.radius.card,
               borderCurve: "continuous",
               opacity: backupBusy ? 0.45 : pressed ? 0.6 : 1,
             },
           ]}
         >
-          <Text className="text-error" style={ZAYMAX_DESIGN.typography.button}>
-            {t("Alle lokalen Daten löschen", "Delete all local data")}
-          </Text>
-          <Text
-            className="mt-1 text-muted"
-            style={ZAYMAX_DESIGN.typography.caption}
-          >
-            {t(
-              "Workouts, Historie, Tagebuch und Einstellungen.",
-              "Workouts, history, journal and settings.",
-            )}
-          </Text>
+          <IconSymbol
+            name="trash.fill"
+            size={18}
+            color={ZAYMAX_DESIGN.colors.danger}
+          />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.body,
+                fontWeight: "600",
+                color: ZAYMAX_DESIGN.colors.danger,
+              }}
+            >
+              {t("Alle lokalen Daten löschen", "Delete all local data")}
+            </Text>
+            <Text
+              style={{
+                ...ZAYMAX_DESIGN.typography.caption,
+                color: colors.muted,
+                marginTop: 2,
+              }}
+            >
+              {t(
+                "Workouts, Historie, Tagebuch und Einstellungen.",
+                "Workouts, history, journal and settings.",
+              )}
+            </Text>
+          </View>
         </MotionPressable>
 
-        <View className="mt-6 items-center">
-          <Text className="text-muted" style={ZAYMAX_DESIGN.typography.caption}>
+        <View style={{ marginTop: 28, alignItems: "center" }}>
+          <Text
+            style={{ ...ZAYMAX_DESIGN.typography.caption, color: colors.muted }}
+          >
             {t(
               "Zaymax · Trainingsnotizen",
               "Zaymax · Training Notes",
@@ -1543,12 +1471,49 @@ export default function SettingsScreen() {
   );
 }
 
-function settingsDivider(borderColor: string) {
+const listRowStyle = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 12,
+  paddingVertical: 10,
+} as const;
+
+function rowDivider(borderColor: string) {
   return {
     height: StyleSheet.hairlineWidth,
     backgroundColor: borderColor,
-    marginVertical: 16,
   };
+}
+
+function rowLabelStyle(colors: any) {
+  return {
+    ...ZAYMAX_DESIGN.typography.body,
+    fontWeight: "500" as const,
+    color: colors.foreground,
+  };
+}
+
+function rowDetailStyle(colors: any) {
+  return {
+    ...ZAYMAX_DESIGN.typography.caption,
+    marginTop: 2,
+    color: colors.muted,
+  };
+}
+
+/** Quiet segmented choice: the selected option lifts, the rest stay inset. */
+function choiceStyle(active: boolean) {
+  return {
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: active ? ZAYMAX_DESIGN.colors.borderStrong : "transparent",
+    backgroundColor: active
+      ? ZAYMAX_DESIGN.colors.surfaceRaised
+      : ZAYMAX_DESIGN.colors.surfaceSoft,
+    borderRadius: ZAYMAX_DESIGN.radius.round,
+    borderCurve: "continuous",
+  } as const;
 }
 
 function SettingsToggle({
@@ -1580,33 +1545,18 @@ function SettingsToggle({
       onPress={onPress}
       style={({ pressed }) => ({
         minHeight: 52,
-        marginTop: compact ? 0 : 8,
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        borderRadius: ZAYMAX_DESIGN.radius.nested,
-        borderCurve: "continuous",
         paddingHorizontal: 0,
-        paddingVertical: compact ? 10 : 12,
+        paddingVertical: compact ? 8 : 12,
         backgroundColor: "transparent",
         opacity: disabled ? 0.45 : pressed ? 0.68 : 1,
       })}
     >
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text
-          className="text-foreground"
-          style={ZAYMAX_DESIGN.typography.button}
-        >
-          {label}
-        </Text>
-        {detail ? (
-          <Text
-            className="mt-1 text-muted"
-            style={ZAYMAX_DESIGN.typography.caption}
-          >
-            {detail}
-          </Text>
-        ) : null}
+        <Text style={rowLabelStyle(colors)}>{label}</Text>
+        {detail ? <Text style={rowDetailStyle(colors)}>{detail}</Text> : null}
       </View>
       <View
         pointerEvents="none"
@@ -1619,8 +1569,6 @@ function SettingsToggle({
           justifyContent: checked ? "flex-end" : "flex-start",
           borderRadius: ZAYMAX_DESIGN.radius.round,
           borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: checked ? colors.foreground : colors.border,
           backgroundColor: checked
             ? colors.foreground
             : ZAYMAX_DESIGN.colors.surfaceRaised,
@@ -1629,8 +1577,8 @@ function SettingsToggle({
       >
         <View
           style={{
-            width: 20,
-            height: 20,
+            width: 22,
+            height: 22,
             borderRadius: ZAYMAX_DESIGN.radius.round,
             borderCurve: "continuous",
             backgroundColor: checked ? colors.background : colors.muted,
@@ -1641,6 +1589,10 @@ function SettingsToggle({
   );
 }
 
+/**
+ * A calm grouped section: a quiet header above one flat, opaque card. Rows
+ * inside separate themselves with hairlines rather than nested cards.
+ */
 function SettingsPanel({
   testID,
   title,
@@ -1657,39 +1609,40 @@ function SettingsPanel({
   style?: object;
 }) {
   return (
-    <View
-      testID={testID}
-      style={[
-        {
-          position: "relative",
-          overflow: "hidden",
-          borderWidth: 1,
-          borderColor: colors.border,
-          backgroundColor: "transparent",
-          padding: 16,
+    <View testID={testID} style={[{ marginTop: 28 }, style]}>
+      <View style={{ paddingHorizontal: 4, marginBottom: 8 }}>
+        <Text
+          accessibilityRole="header"
+          style={{
+            ...ZAYMAX_DESIGN.typography.sectionTitle,
+            color: colors.foreground,
+          }}
+        >
+          {title}
+        </Text>
+        {detail ? (
+          <Text
+            style={{
+              ...ZAYMAX_DESIGN.typography.caption,
+              marginTop: 2,
+              color: colors.muted,
+            }}
+          >
+            {detail}
+          </Text>
+        ) : null}
+      </View>
+      <View
+        style={{
+          paddingHorizontal: 16,
+          paddingVertical: 4,
+          backgroundColor: ZAYMAX_DESIGN.colors.surface,
           borderRadius: ZAYMAX_DESIGN.radius.card,
           borderCurve: "continuous",
-          ...ZAYMAX_DESIGN.shadow,
-        },
-        style,
-      ]}
-    >
-      <GlassMaterial intensity={25} />
-      <Text
-        className="text-foreground"
-        style={ZAYMAX_DESIGN.typography.sectionTitle}
+        }}
       >
-        {title}
-      </Text>
-      {detail ? (
-        <Text
-          className="mt-1 text-muted"
-          style={ZAYMAX_DESIGN.typography.caption}
-        >
-          {detail}
-        </Text>
-      ) : null}
-      {children}
+        {children}
+      </View>
     </View>
   );
 }

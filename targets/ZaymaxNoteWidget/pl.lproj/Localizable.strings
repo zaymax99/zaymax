@@ -2,3 +2,7 @@
 "widget.description" = "Wyświetla wybraną notatkę z dziennika na ekranie blokady.";
 "widget.preview.note" = "Następny trening: ćwicz spokojnie i dbaj o technikę.";
 "widget.empty" = "Wybierz notatkę w Zaymax";
+"activity.set" = "Seria";
+"activity.rest" = "Przerwa";
+"activity.rest.done" = "Koniec przerwy";
+"activity.paused" = "wstrzymana";

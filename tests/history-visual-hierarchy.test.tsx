@@ -84,6 +84,17 @@ vi.mock("react-native-svg", async () => {
     Polyline: primitive("Polyline"),
   };
 });
+// The per-exercise sparkline is recorded separately so chart dot counts below
+// only describe the screens' main charts.
+vi.mock("@/components/exercise-sparkline", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../components/exercise-sparkline")
+  >()),
+  ExerciseSparkline: (props: Props) => {
+    runtime.nodes.push({ kind: "Sparkline", props });
+    return null;
+  },
+}));
 vi.mock("@/components/glass-material", () => ({ GlassMaterial: () => null }));
 vi.mock("@/components/gold-accent", () => ({ GoldAccent: () => null }));
 vi.mock("@/components/ui/icon-symbol", () => ({ IconSymbol: () => null }));
@@ -286,6 +297,70 @@ describe("history chart focus and units", () => {
       .split(" ")
       .map((point) => Number(point.split(",")[1]));
     expect(new Set(y).size).toBe(8);
+  });
+});
+
+describe("per-exercise progress sparkline", () => {
+  const benchEntry = (id: string, weights: number[]): WorkoutHistoryEntry => ({
+    ...entry,
+    id,
+    exercises: [
+      {
+        exerciseId: "bench",
+        name: "Bench",
+        sets: weights.map((weightKg, index) => ({
+          setNumber: index + 1,
+          reps: 8,
+          weightKg,
+        })),
+      },
+    ],
+  });
+  const sparklines = () =>
+    runtime.nodes.filter((node) => node.kind === "Sparkline");
+
+  it.each([
+    ["de", "Von 40 kg auf 50 kg"],
+    ["en", "From 40 kg to 50 kg"],
+    ["pl", "Z 40 kg na 50 kg"],
+  ] as const)(
+    "shows each session's top-set curve up to that day in %s",
+    (language, label) => {
+      runtime.language = language;
+      const html = render(TrainingHistoryScreen, [
+        benchEntry("new", [45, 50]),
+        benchEntry("mid", [42.5]),
+        benchEntry("old", [40, 35]),
+      ]);
+      const [latest, middle, oldest] = sparklines();
+      expect(latest.props.values).toEqual([40, 42.5, 50]);
+      expect(latest.props.accessibilityLabel).toBe(label);
+      expect(html).toContain(label);
+      expect(middle.props.values).toEqual([40, 42.5]);
+      expect(oldest.props.values).toEqual([40]);
+      const link = runtime.nodes.find(
+        (node) =>
+          node.kind === "Pressable" &&
+          String(node.props.accessibilityLabel).includes("Bench"),
+      )!;
+      expect(link.props.accessibilityValue).toEqual({ text: label });
+    },
+  );
+
+  it("omits the curve for unweighted exercises", () => {
+    render(TrainingHistoryScreen, [benchEntry("new", [0])]);
+    expect(sparklines()).toHaveLength(0);
+  });
+
+  it("summarizes the working weight on the exercise screen", () => {
+    runtime.language = "en";
+    const html = render(ExerciseHistoryScreen, [
+      session(0, 30),
+      session(1, 12),
+    ]);
+    // Fixture sessions carry 25 kg top sets in both sessions.
+    expect(html).toContain("Steady at 25 kg");
+    expect(sparklines()[0].props.values).toEqual([25, 25]);
   });
 });
 

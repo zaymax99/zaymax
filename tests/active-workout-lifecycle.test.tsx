@@ -38,6 +38,19 @@ const mocks = vi.hoisted(() => ({
   focused: true,
   locale: { language: "de", t: (de: string) => de },
 }));
+vi.mock("@/lib/workout-live-activity", () => ({
+  startWorkoutActivity: vi.fn(async () => "unsupported"),
+  updateWorkoutActivity: vi.fn(async () => "unsupported"),
+  endWorkoutActivity: vi.fn(async () => "unsupported"),
+}));
+vi.mock("@/components/motion-presets", () => ({
+  easeOut: () => undefined,
+  slideIn: () => undefined,
+  softFadeIn: () => undefined,
+  popIn: () => undefined,
+  useValueTick: () => ({}),
+  usePop: () => ({}),
+}));
 vi.mock("react", () => ({
   useState: mocks.useState,
   useRef: mocks.useRef,
@@ -120,6 +133,12 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("@/components/glass-material", () => ({
   GlassMaterial: "GlassMaterial",
+}));
+vi.mock("@/components/scroll-edge-fade", () => ({
+  ScrollEdgeFade: () => null,
+}));
+vi.mock("@/components/liquid-glass-surface", () => ({
+  LiquidGlassSurface: "LiquidGlassSurface",
 }));
 vi.mock("@/components/glass-button", () => ({ GlassButton: "GlassButton" }));
 vi.mock("@/components/motion-pressable", () => ({
@@ -325,7 +344,7 @@ function nodes(value: unknown): Node[] {
   return [node, ...nodes(node.props.children)];
 }
 function textOf(value: unknown): string {
-  if (Array.isArray(value)) return value.map(textOf).join(" ");
+  if (Array.isArray(value)) return value.map(textOf).filter(Boolean).join(" ");
   if (typeof value === "string" || typeof value === "number")
     return String(value);
   if (!value || typeof value !== "object" || !("props" in value)) return "";
@@ -1451,10 +1470,12 @@ describe("active workout asynchronous safety", () => {
     );
     const host = new ScreenHost();
     await host.settle();
+    // Focus mode exposes one checkbox for the focused set and advances to the
+    // next open set after each completion, so two presses complete both sets.
     for (let index = 0; index < 2; index++) {
-      nodes(host.tree).filter(
-        (node) => node.props.accessibilityRole === "checkbox",
-      )[index].props.onPress!();
+      nodes(host.tree)
+        .find((node) => node.props.accessibilityRole === "checkbox")!
+        .props.onPress!();
       await host.settle();
     }
     expect(mocks.sound.mock.calls.map((call) => call[0])).toEqual([
@@ -1790,5 +1811,98 @@ describe("active workout asynchronous safety", () => {
     expect(storage.has("zaymax.active-session.v1")).toBe(false);
     expect(mocks.sound).not.toHaveBeenCalled();
     expect(mocks.cancelNotification).toHaveBeenCalled();
+  });
+});
+
+describe("progressive overload and finish moment", () => {
+  const lastTime = (reps: number, weightKg = 50): WorkoutHistoryEntry => ({
+    id: "last",
+    workoutId: "push",
+    workoutTitle: "Push",
+    completedAt: "2026-09-10T18:00:00Z",
+    exercises: [
+      {
+        exerciseId: "bench",
+        name: "Brustpresse",
+        sets: [{ setNumber: 1, reps, weightKg }],
+      },
+    ],
+  });
+  const suggestionChip = (host: ScreenHost) =>
+    nodes(host.tree).find(
+      (node) => node.props.testID === "active-weight-suggestion",
+    );
+  const weightField = (host: ScreenHost) =>
+    nodes(host.tree).filter(
+      (node) =>
+        typeof node.type === "function" && node.type.name === "NumberField",
+    )[1];
+
+  it("suggests +2.5 kg after all sets hit their target and applies it with one tap", async () => {
+    storage.delete("zaymax.active-session.v1");
+    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
+    const host = new ScreenHost();
+    await host.settle();
+    const chip = suggestionChip(host)!;
+    expect(chip.props.label).toBe("Vorschlag: 52,5 kg");
+    expect(chip.props.applied).toBe(false);
+    expect(weightField(host).props.value).toBe(50);
+    (chip.props.onPress as () => void)();
+    await host.settle();
+    expect(weightField(host).props.value).toBe(52.5);
+    const applied = suggestionChip(host)!;
+    expect(applied.props.applied).toBe(true);
+    expect(applied.props.onPress).toBeUndefined();
+    const saved = JSON.parse(
+      storage.get("zaymax.active-session.v1")!,
+    ) as ActiveSession;
+    expect(saved.setValues.bench).toEqual([{ reps: 10, weightKg: 52.5 }]);
+    // Completed sets and the "last time" baseline are left untouched.
+    expect(saved.baselineSetValues.bench).toEqual([{ reps: 10, weightKg: 50 }]);
+  });
+
+  it("offers no suggestion after a missed target, for bodyweight work or when all sets are done", async () => {
+    storage.delete("zaymax.active-session.v1");
+    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(8)]));
+    let host = new ScreenHost();
+    await host.settle();
+    expect(suggestionChip(host)).toBeUndefined();
+
+    storage.delete("zaymax.active-session.v1");
+    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10, 0)]));
+    host = new ScreenHost();
+    await host.settle();
+    expect(suggestionChip(host)).toBeUndefined();
+
+    // The default resumed session already has its only set checked.
+    storage.set("zaymax.active-session.v1", JSON.stringify(session));
+    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
+    host = new ScreenHost();
+    await host.settle();
+    expect(suggestionChip(host)).toBeUndefined();
+  });
+
+  it("shows a new top weight on the finish moment", async () => {
+    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
+    const host = new ScreenHost();
+    await host.settle();
+    expect(
+      nodes(host.tree).some(
+        (node) => node.props.testID === "workout-finish-records",
+      ),
+    ).toBe(false);
+    button(host, "Gut Genau richtig")();
+    await host.settle();
+    const records = nodes(host.tree).find(
+      (node) => node.props.testID === "workout-finish-records",
+    );
+    expect(records).toBeDefined();
+    expect(textOf(records)).toContain("Neues Höchstgewicht");
+    expect(textOf(records)).toContain("Brustpresse");
+    expect(
+      nodes(host.tree).filter(
+        (node) => node.props.testID === "workout-finish-record",
+      ),
+    ).toHaveLength(1);
   });
 });

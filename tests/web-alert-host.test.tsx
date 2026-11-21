@@ -141,7 +141,8 @@ describe("web alert host", () => {
     );
     expect(style({ pressed: false, focused: true })).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ borderColor: "#F7F7F8" }),
+        // Keyboard focus ring uses the gold Fokus action colour.
+        expect.objectContaining({ borderColor: "#E8C46C" }),
       ]),
     );
     const modal = runtime.nodes.find((props) => props.onShow)!;

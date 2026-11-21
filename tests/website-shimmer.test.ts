@@ -142,7 +142,7 @@ describe("website letter shimmer", () => {
     "unmeasured text",
     "background",
     "disabled",
-  ])("keeps the static gold text for %s", (reason) => {
+  ])("keeps the static accent text for %s", (reason) => {
     if (reason === "reduced motion") runtime.reduceMotion = true;
     if (reason === "inactive tab") runtime.focused = false;
     if (reason === "unmeasured text") runtime.width = 0;
@@ -151,7 +151,8 @@ describe("website letter shimmer", () => {
     expect(runtime.progress.value).toBe(0);
     const baseText = tree.props.children[0];
     expect(baseText.props.children).toBe("zaymax.net");
-    expect(baseText.props.style.color).toBe("#C3A36B");
+    // Former gold now resolves to the single gold Fokus accent.
+    expect(baseText.props.style.color).toBe("#E8C46C");
   });
 
   it("cancels in the background, resumes in the foreground, and cleans up", () => {

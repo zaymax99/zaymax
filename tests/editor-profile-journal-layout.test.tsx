@@ -11,6 +11,19 @@ import { ProfileForm } from "../components/profile-form";
 import { DEFAULT_FEEDBACK_SETTINGS } from "../lib/feedback-settings";
 import type { Exercise } from "../lib/workouts";
 
+vi.mock("@/lib/workout-live-activity", () => ({
+  startWorkoutActivity: vi.fn(async () => "unsupported"),
+  updateWorkoutActivity: vi.fn(async () => "unsupported"),
+  endWorkoutActivity: vi.fn(async () => "unsupported"),
+}));
+vi.mock("@/components/motion-presets", () => ({
+  easeOut: () => undefined,
+  slideIn: () => undefined,
+  softFadeIn: () => undefined,
+  popIn: () => undefined,
+  useValueTick: () => ({}),
+  usePop: () => ({}),
+}));
 vi.mock("@/lib/app-alert", async () => ({
   Alert: (await import("react-native")).Alert,
 }));
@@ -283,6 +296,15 @@ vi.mock("@/components/screen-container", async () => ({
 }));
 vi.mock("@/components/motion-pressable", async () => ({
   MotionPressable: (await import("react-native")).Pressable,
+}));
+vi.mock("@/components/app-icon-picker", () => ({
+  AppIconPicker: "AppIconPicker",
+}));
+vi.mock("@/components/scroll-edge-fade", () => ({
+  ScrollEdgeFade: () => null,
+}));
+vi.mock("@/components/liquid-glass-surface", async () => ({
+  LiquidGlassSurface: (await import("react-native")).View,
 }));
 vi.mock("@/components/glass-button", async () => ({
   GlassButton: (await import("react-native")).Pressable,
@@ -891,6 +913,8 @@ describe("rendered active workout responsive inputs and summary", () => {
             sequence: 1,
           }
         : null,
+      // focus: null focuses the first open set.
+      null,
     ]);
   }
 
@@ -932,7 +956,7 @@ describe("rendered active workout responsive inputs and summary", () => {
     [320, 1],
     [393, 2],
   ] as const)(
-    "gives improvement badges a wrapping row at %ipx/font scale %i instead of clipping them against the set checkbox",
+    "shows improvement badges as plain rows inside a wrapping meta row at %ipx/font scale %i",
     (width, fontScale) => {
       runtime.width = width;
       runtime.fontScale = fontScale;
@@ -941,39 +965,68 @@ describe("rendered active workout responsive inputs and summary", () => {
         const badges = byTestId(testID);
         expect(badges).toHaveLength(1);
         expect(badges[0].style).toMatchObject({
-          flexWrap: "wrap",
-          width: "100%",
-          maxWidth: "100%",
+          flexDirection: "row",
+          alignItems: "center",
         });
+        expect(badges[0].style.height).toBeUndefined();
+        expect(badges[0].style.width).toBeUndefined();
       }
+      // "Last time" and the set gains share a centred row that may wrap.
+      expect(
+        nodes("View").some(
+          (node) =>
+            node.style.flexWrap === "wrap" &&
+            node.style.justifyContent === "center" &&
+            React.Children.toArray(node.props.children).some(
+              (child) =>
+                React.isValidElement(child) &&
+                (child.props as { testID?: string }).testID ===
+                  "active-set-gains",
+            ),
+        ),
+      ).toBe(true);
+      // The quiet "skip today" action stays a full 44pt target and never clips.
       const skipLabel = textNode("Heute auslassen");
-      expect(skipLabel.style).toMatchObject({
-        flexShrink: 1,
-        textAlign: "center",
-      });
       expect(skipLabel.props.numberOfLines).toBeUndefined();
+      const skip = byTestId("active-skip-exercise");
+      expect(skip).toHaveLength(1);
+      expect(skip[0].props.accessibilityRole).toBe("button");
+      expect(skip[0].props.accessibilityLabel).toBe("Übung heute auslassen");
+      expect(Number(skip[0].style.minHeight)).toBeGreaterThanOrEqual(44);
     },
   );
 
   it.each(["de", "en", "pl"] as const)(
-    "separates labels from controls and gives values the full 320 px column in %s",
+    "stacks the big focus numbers and gives each the full 320 px column in %s",
     (language) => {
       runtime.language = language;
       active();
       expect(byTestId("active-set-fields")[0].style.flexDirection).toBe(
         "column",
       );
-      for (const header of byTestId("active-number-controls")) {
-        expect(header.style.flexDirection).toBe("column");
+      const stepRows = byTestId("active-number-controls");
+      expect(stepRows).toHaveLength(2);
+      for (const row of stepRows) {
+        // −/+ sit side by side under each big number.
+        expect(row.style.flexDirection).toBe("row");
       }
       const numberInputs = nodes("TextInput");
       expect(numberInputs).toHaveLength(2);
       for (const input of numberInputs) {
         expect(input.style.height).toBeUndefined();
-        expect(input.style.minHeight).toBe(58);
-        expect(input.props.maxFontSizeMultiplier).toBe(1.6);
+        expect(input.style.minHeight).toBe(72);
+        expect(input.style.textAlign).toBe("center");
+        expect(input.style.width).toBe("100%");
+        expect(input.props.maxFontSizeMultiplier).toBe(1.3);
         expect(input.props.accessibilityLabel).toBeTruthy();
       }
+      // Short unit captions under the numbers.
+      expect(textNode("kg")).toBeDefined();
+      const reps = numberInputs.find(
+        (input) => input.props.keyboardType === "number-pad",
+      )!;
+      expect(reps.props.value).toBe("999");
+      expect(reps.style.fontSize).toBe(60);
       const weight = numberInputs.find(
         (input) => input.props.keyboardType === "decimal-pad",
       )!;
@@ -981,6 +1034,8 @@ describe("rendered active workout responsive inputs and summary", () => {
         language === "en" ? "4999.99" : "4999,99",
       );
       expect(weight.props.maxLength).toBe(8);
+      // Long values step down from 60 to 24 so they keep fitting.
+      expect(weight.style.fontSize).toBe(24);
       const controls = nodes("Pressable").filter(
         (node) =>
           typeof node.props.accessibilityLabel === "string" &&
@@ -1028,8 +1083,10 @@ describe("rendered active workout responsive inputs and summary", () => {
     )!;
     expect(byTestId("active-set-fields")[0].style.flexDirection).toBe("row");
     expect(weight.props.value).toBe("22046,23");
-    expect(weight.style.fontSize).toBe(18);
-    const textWidth = (360 - 40 - 32 - 2 - 24 - 2 - 8) / 2 - 20 - 2;
+    // Longest step of the big-number scale.
+    expect(weight.style.fontSize).toBe(24);
+    // Screen gutter (2 × 20), set surface padding (2 × 12), field gap 8.
+    const textWidth = (360 - 40 - 24 - 8) / 2;
     expect(textWidth).toBeGreaterThan(100);
     expect(
       8 * Number(weight.style.fontSize) * 0.65 * runtime.fontScale,

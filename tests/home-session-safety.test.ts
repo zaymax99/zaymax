@@ -3,6 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HomeScreen from "../app/(tabs)/index";
 import type { Workout } from "../lib/workouts";
 
+vi.mock("@/components/motion-presets", () => ({
+  easeOut: () => undefined,
+  slideIn: () => undefined,
+  softFadeIn: () => undefined,
+  popIn: () => undefined,
+  useValueTick: () => ({}),
+  usePop: () => ({}),
+}));
 vi.mock("@/lib/app-alert", async () => ({
   Alert: (await import("react-native")).Alert,
 }));
@@ -35,6 +43,11 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   Text: "Text",
   View: "View",
+  StyleSheet: {
+    hairlineWidth: 0.5,
+    absoluteFill: {},
+    create: <T>(styles: T) => styles,
+  },
   useWindowDimensions: () => mocks.dimensions,
 }));
 vi.mock("expo-router", () => ({
@@ -49,13 +62,7 @@ vi.mock("react-native-reanimated", () => {
     Layout: transition,
   };
 });
-vi.mock("@/components/glass-material", () => ({
-  GlassMaterial: "GlassMaterial",
-}));
 vi.mock("@/components/glass-button", () => ({ GlassButton: "GlassButton" }));
-vi.mock("@/components/liquid-glass-surface", () => ({
-  GlassControlGroup: "GlassControlGroup",
-}));
 vi.mock("@/components/motion-pressable", () => ({
   MotionPressable: "MotionPressable",
 }));
@@ -63,15 +70,6 @@ vi.mock("@/components/screen-container", () => ({
   ScreenContainer: "ScreenContainer",
 }));
 vi.mock("@/components/ui/icon-symbol", () => ({ IconSymbol: "IconSymbol" }));
-vi.mock("@/components/zaymax-wordmark", () => ({
-  ZaymaxWordmark: "ZaymaxWordmark",
-}));
-vi.mock("@/components/app-icon-picker", () => ({
-  AppIconPicker: "AppIconPicker",
-}));
-vi.mock("@/components/website-shimmer", () => ({
-  WebsiteShimmer: "WebsiteShimmer",
-}));
 vi.mock("@/components/training-streak", () => ({
   TrainingStreak: "TrainingStreak",
 }));
@@ -273,18 +271,36 @@ describe("home screen session and mutation safety", () => {
     const host = new HomeHost();
     host.focus();
     await host.settle();
-    const card = nodes(host.tree).find(
-      (node) => node.props.workout?.id === "push",
+    const renderRow = () => {
+      const card = nodes(host.tree).find(
+        (node) => node.props.workout?.id === "push",
+      )!;
+      return (card.type as (props: Node["props"]) => unknown)(card.props);
+    };
+    // Row actions live behind the "…" options toggle.
+    const options = nodes(renderRow()).find(
+      (node) => node.props.testID === "workout-options-push",
     )!;
-    const contents = (card.type as (props: Node["props"]) => unknown)(
-      card.props,
-    );
-    const action = nodes(contents).find(
+    expect(options.props.accessibilityRole).toBe("button");
+    expect(options.props.accessibilityLabel).toBe("Optionen für Push");
+    expect(options.props.accessibilityState).toEqual({ expanded: false });
+    expect(
+      nodes(renderRow()).some(
+        (node) => node.props.testID === "duplicate-workout-push",
+      ),
+    ).toBe(false);
+    (options.props.onPress as () => void)();
+    host.render();
+    expect(host.card().expanded).toBe(true);
+    const element = nodes(renderRow()).find(
       (node) => node.props.testID === "duplicate-workout-push",
     )!;
+    const action = (element.type as (props: Node["props"]) => Node)(
+      element.props,
+    );
+    expect(action.props.testID).toBe("duplicate-workout-push");
     expect(action.props.accessibilityRole).toBe("button");
     expect(action.props.accessibilityLabel).toBe("Workout duplizieren: Push");
-    expect(action.props.accessibilityHint).toContain("gespeicherten Vorlage");
     expect(action.props.accessibilityState).toEqual({
       disabled: false,
       busy: false,
@@ -387,27 +403,66 @@ describe("home screen session and mutation safety", () => {
     expect(mocks.saveWorkouts).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [320, 1, "column"],
-    [393, 1, "row"],
-    [320, 1.5, "column"],
-    [390, 2, "column"],
-  ])(
-    "keeps shortcuts readable at width %s and font scale %s",
-    (width, fontScale, direction) => {
-      mocks.dimensions = { width: Number(width), fontScale: Number(fontScale) };
-      const host = new HomeHost();
-      const group = nodes(host.tree).find(
-        (node) => node.props.testID === "home-quick-actions",
-      )!;
-      expect(group.props.style).toMatchObject({ flexDirection: direction });
-      for (const card of nodes(group).filter(
-        (node) => typeof node.props.stacked === "boolean",
-      )) {
-        expect(card.props.stacked).toBe(direction === "column");
+  it("keeps compact plan rows readable with wrapping 44px row actions", async () => {
+    stored = [{ ...workout, title: "A very long push workout title" }];
+    const host = new HomeHost();
+    host.focus();
+    await host.settle();
+    (host.card().onToggleExpanded as () => void)();
+    host.render();
+    const card = nodes(host.tree).find(
+      (node) => node.props.workout?.id === "push",
+    )!;
+    const row = nodes((card.type as (props: Node["props"]) => unknown)(card.props));
+    const start = row.find((node) => node.props.testID === "workout-start-push")!;
+    const startStyle = (
+      start.props.style as (state: { pressed: boolean }) => Record<string, unknown>
+    )({ pressed: false });
+    // The tappable row shrinks instead of pushing the options button away.
+    expect(startStyle).toMatchObject({ flex: 1, minWidth: 0 });
+    expect(startStyle.minHeight as number).toBeGreaterThanOrEqual(44);
+    const title = row.find(
+      (node) =>
+        (node.props.children as unknown[] | undefined)?.[0] ===
+        "A very long push workout title",
+    )!;
+    expect(title.props.numberOfLines).toBe(1);
+    const options = row.find(
+      (node) => node.props.testID === "workout-options-push",
+    )!;
+    const optionsStyle = (
+      options.props.style as (state: { pressed: boolean }) => {
+        width: number;
+        minHeight: number;
       }
-    },
-  );
+    )({ pressed: false });
+    expect(optionsStyle.width).toBeGreaterThanOrEqual(44);
+    expect(optionsStyle.minHeight).toBeGreaterThanOrEqual(44);
+    const strip = row.find(
+      (node) => node.props.testID === "workout-actions-push",
+    )!;
+    expect(strip.props.style).toMatchObject({
+      flexDirection: "row",
+      flexWrap: "wrap",
+    });
+    const actions = nodes(strip.props.children).filter(
+      (node) => typeof node.type === "function",
+    );
+    expect(actions).toHaveLength(4);
+    for (const element of actions) {
+      const action = (element.type as (props: Node["props"]) => Node)(
+        element.props,
+      );
+      expect(action.props.accessibilityRole).toBe("button");
+      expect(action.props.accessibilityLabel).toBeTruthy();
+      const style = (
+        action.props.style as (state: { pressed: boolean }) => {
+          minHeight: number;
+        }
+      )({ pressed: false });
+      expect(style.minHeight).toBeGreaterThanOrEqual(44);
+    }
+  });
   it("ignores an old focus response after blur and a newer focus response", async () => {
     const old = deferred<Workout[]>();
     mocks.loadWorkouts.mockReturnValueOnce(old.promise);

@@ -19,15 +19,27 @@ describe("app icon collection UI", () => {
     }
   });
 
-  it("puts the picker beside history and pauses shimmer while it is open", () => {
+  it("lives in the Settings appearance panel as an accessible row", () => {
     const home = read("app/(tabs)/index.tsx");
-    expect(home).toContain(
-      "<AppIconPicker onVisibilityChange={setIconPickerOpen} />",
+    expect(home).not.toContain("<AppIconPicker");
+    expect(home).not.toContain("<WebsiteShimmer");
+
+    const settings = read("app/settings.tsx");
+    const appearance = settings.indexOf('testID="settings-appearance"');
+    expect(appearance).toBeGreaterThan(-1);
+    expect(settings).toContain('t("Aussehen", "Appearance", "Wygląd")');
+    expect(settings.indexOf('<AppIconPicker variant="row" />')).toBeGreaterThan(
+      appearance,
     );
-    expect(home.indexOf("<AppIconPicker")).toBeLessThan(
-      home.indexOf('label={t("Historie öffnen"'),
+
+    // The row variant keeps an accessible, comfortably sized target.
+    expect(picker).toContain('variant?: "button" | "row"');
+    expect(picker).toContain('testID="app-icon-row"');
+    expect(picker).toMatch(
+      /testID="app-icon-row"\s+accessibilityRole="button"/,
     );
-    expect(home).toContain("<WebsiteShimmer animate={!iconPickerOpen} />");
+    expect(picker).toContain("minHeight: 48,");
+    // The compact button variant remains a 44pt target.
     expect(picker).toContain("style={{ width: 44, height: 44 }}");
     expect(picker).not.toContain("width: 44, height: 44, marginLeft:");
   });

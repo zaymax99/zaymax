@@ -2,7 +2,6 @@ import { requireOptionalNativeModule } from "expo";
 import { BlurView } from "expo-blur";
 import { Platform, StyleSheet, View, type ViewProps } from "react-native";
 
-import { GlassReflection } from "@/components/glass-reflection";
 import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import { loadSupportedGlass } from "@/lib/liquid-glass";
@@ -22,6 +21,8 @@ const nativeGlass = loadSupportedGlass(Platform.OS, () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require("expo-glass-effect") as typeof import("expo-glass-effect");
 });
+
+const GLASS_TINT = "rgba(17, 18, 20, 0.38)";
 
 type LiquidGlassSurfaceProps = ViewProps & {
   radius?: number;
@@ -67,6 +68,9 @@ export function LiquidGlassSurface({
         {...props}
         glassEffectStyle="regular"
         colorScheme="dark"
+        // A quiet smoke tint tones the native glass down so it sits calmly
+        // on the dark background instead of sparkling.
+        tintColor={GLASS_TINT}
         isInteractive={isInteractive && !reduceMotion}
         style={[{ borderRadius: radius, borderCurve: "continuous" }, style]}
       >
@@ -89,20 +93,26 @@ export function LiquidGlassSurface({
           {
             borderRadius: radius,
             borderCurve: "continuous",
-            borderColor: highContrast ? "#8E8E93" : ZAYMAX_DESIGN.colors.border,
+            borderColor: highContrast
+              ? "#8E8E93"
+              : ZAYMAX_DESIGN.colors.border,
             backgroundColor: opaque ? "#222225" : "transparent",
           },
         ]}
       >
         {!opaque && (
           <>
+            {/* Frosted material: blur what scrolls beneath, then a light
+                smoke so labels stay legible over bright content. */}
             <BlurView
-              tint="systemMaterialDark"
-              intensity={65}
+              tint="systemChromeMaterialDark"
+              intensity={36}
+              experimentalBlurMethod={
+                Platform.OS === "android" ? "dimezisBlurView" : "none"
+              }
               style={StyleSheet.absoluteFill}
             />
             <View style={[StyleSheet.absoluteFill, styles.smoke]} />
-            <GlassReflection height={48} />
           </>
         )}
       </View>
@@ -117,5 +127,5 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,
   },
-  smoke: { backgroundColor: "rgba(18, 18, 21, 0.36)" },
+  smoke: { backgroundColor: "rgba(27, 29, 32, 0.58)" },
 });
