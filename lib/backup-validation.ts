@@ -19,6 +19,7 @@ const cardio = z
     durationSeconds: nonNegative.max(86400),
     distanceKm: nonNegative.max(1000).optional(),
     inclinePercent: nonNegative.max(100).optional(),
+    speedKmh: nonNegative.max(60).optional(),
   })
   .passthrough();
 const exerciseKind = z.enum(["strength", "cardio"]).optional();

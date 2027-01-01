@@ -4,6 +4,7 @@ export const CARDIO_LIMITS = {
   durationSeconds: 86400,
   distanceKm: 1000,
   inclinePercent: 100,
+  speedKmh: 60,
 };
 export function validCardioValues(value?: CardioValues) {
   return (
@@ -44,6 +45,7 @@ export function normalizeCardioValues(
     durationSeconds: Math.floor(number("durationSeconds") ?? 0),
     distanceKm: number("distanceKm"),
     inclinePercent: number("inclinePercent"),
+    speedKmh: number("speedKmh"),
   };
 }
 export function isPerformedCardio(value?: CardioValues) {
@@ -98,6 +100,7 @@ export function createActiveCardioValue(exercise: Exercise): ActiveCardioValue {
   return {
     durationSeconds: 0,
     inclinePercent: exercise.cardio?.inclinePercent,
+    speedKmh: exercise.cardio?.speedKmh,
   };
 }
 export function normalizeCardioRecord(
@@ -145,6 +148,8 @@ export function formatCardioValues(value: CardioValues, locale = "de-DE") {
     new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(n);
   if (value.distanceKm !== undefined)
     parts.push(`${format(value.distanceKm)} km`);
+  if (value.speedKmh !== undefined)
+    parts.push(`${format(value.speedKmh)} km/h`);
   if (value.inclinePercent !== undefined)
     parts.push(`${format(value.inclinePercent)} %`);
   return parts.join(" · ");

@@ -147,9 +147,9 @@ export function ActiveCardio({
                 "Stoper działa również przy zablokowanym ekranie.",
               )
             : t(
-                "Nutze den Timer oder übernimm die Dauer vom Gerät. Strecke und Steigung sind optional.",
-                "Use the timer or enter the time shown on your machine. Distance and incline are optional.",
-                "Użyj stopera lub wpisz czas z urządzenia. Dystans i nachylenie są opcjonalne.",
+                "Nutze den Timer oder übernimm die Dauer vom Gerät. Strecke, Tempo und Steigung sind optional.",
+                "Use the timer or enter the time shown on your machine. Distance, speed and incline are optional.",
+                "Użyj stopera lub wpisz czas z urządzenia. Dystans, prędkość i nachylenie są opcjonalne.",
               )}
         </Text>
         {previous ? (

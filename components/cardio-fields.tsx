@@ -62,6 +62,24 @@ export function CardioFields({
         onInputFocusChange={onInputFocusChange}
       />
       <CardioField
+        id={`${id}:speed`}
+        label={
+          planned
+            ? t(
+                "Zieltempo (km/h)",
+                "Target speed (km/h)",
+                "Docelowa prędkość (km/h)",
+              )
+            : t("Tempo (km/h)", "Speed (km/h)", "Prędkość (km/h)")
+        }
+        value={value.speedKmh}
+        max={CARDIO_LIMITS.speedKmh}
+        optional
+        disabled={disabled}
+        onChange={(n) => onChange({ speedKmh: n })}
+        onInputFocusChange={onInputFocusChange}
+      />
+      <CardioField
         id={`${id}:incline`}
         label={t("Steigung (%)", "Incline (%)", "Nachylenie (%)")}
         value={value.inclinePercent}
