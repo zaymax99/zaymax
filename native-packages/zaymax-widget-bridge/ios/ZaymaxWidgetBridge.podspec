@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
   # ActivityKit exists on iOS 16.1+ only; the app still deploys to iOS 15.1.
-  s.weak_frameworks = 'ActivityKit'
+  s.weak_frameworks = 'ActivityKit', 'WatchConnectivity'
 
   s.source_files = '**/*.{h,m,mm,swift,hpp,cpp}'
   s.resource_bundles = {
