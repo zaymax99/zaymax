@@ -141,14 +141,15 @@ describe("optional original workout sounds", () => {
     },
   );
 
-  it("preview bypasses only app toggles, remains quiet and respects iPhone silent mode", async () => {
+  it("preview bypasses only app toggles, stays below full scale and respects iPhone silent mode", async () => {
     await engine.playAppSound(
       "setComplete",
       { soundsEnabled: false, soundSetComplete: false, soundTheme: "bloom" },
       { preview: true },
     );
     expect(players[0].play).toHaveBeenCalledOnce();
-    expect(players[0].volume).toBe(0.25);
+    expect(players[0].volume).toBe(0.82);
+    expect(players[0].volume).toBeLessThan(1);
     expect(players[0].loop).toBe(false);
     expect(mocks.setAudioModeAsync).toHaveBeenCalledWith({
       playsInSilentMode: false,
@@ -353,7 +354,8 @@ describe("web sound previews", () => {
     );
     expect(elements[0].play).toHaveBeenCalledOnce();
     expect(elements[0].src).toBe("glass/setComplete.wav");
-    expect(elements[0].volume).toBe(0.25);
+    expect(elements[0].volume).toBe(0.82);
+    expect(elements[0].volume).toBeLessThan(1);
     expect(mocks.setAudioModeAsync).not.toHaveBeenCalled();
     await pending;
     elements[0].onended?.();
