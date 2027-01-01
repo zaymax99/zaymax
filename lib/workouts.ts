@@ -1,4 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  isCardioExercise,
+  normalizeCardioRecord,
+  normalizeCardioValues,
+} from "./cardio";
 
 import type { AppLanguage } from "@/lib/i18n";
 import { createWorkoutDuplicate } from "./workout-duplication";
@@ -7,9 +12,20 @@ import {
   type FeedbackSettings,
 } from "./feedback-settings";
 
+export type CardioValues = {
+  durationSeconds: number;
+  distanceKm?: number;
+  inclinePercent?: number;
+};
+export type ActiveCardioValue = CardioValues & {
+  startedAt?: string;
+  completed?: boolean;
+};
 export type Exercise = {
   id: string;
   name: string;
+  kind?: "strength" | "cardio";
+  cardio?: CardioValues;
   sets: number;
   reps: number;
   repsPerSet: number[];
@@ -29,6 +45,7 @@ export type Workout = {
 export type ActiveSetValue = { reps: number; weightKg: number | null };
 export type SetGains = { repsGain: number; weightGainKg: number };
 export type ActiveSession = {
+  cardioValues?: Record<string, ActiveCardioValue>;
   workoutId: string;
   startedAt: string;
   activeElapsedSeconds: number;
@@ -54,6 +71,8 @@ export type WorkoutHistorySet = {
   weightPersonalBest?: boolean;
 };
 export type WorkoutHistoryExercise = {
+  kind?: "strength" | "cardio";
+  cardio?: CardioValues;
   exerciseId: string;
   name: string;
   skipped?: boolean;
@@ -69,6 +88,9 @@ export type WorkoutHistoryEntry = {
   durationSeconds?: number;
   totalVolumeKg?: number;
   completedSetCount?: number;
+  completedCardioCount?: number;
+  cardioDurationSeconds?: number;
+  cardioDistanceKm?: number;
   improvementCount?: number;
   personalBestCount?: number;
   effort?: WorkoutEffort;
@@ -269,6 +291,12 @@ function normalizeExercise(value: unknown): Exercise | null {
   const exercise: Exercise = {
     id: value.id,
     name: value.name,
+    ...(value.kind === "cardio"
+      ? {
+          kind: "cardio" as const,
+          cardio: normalizeCardioValues(value.cardio) ?? { durationSeconds: 0 },
+        }
+      : {}),
     sets,
     reps,
     repsPerSet: rawRepsPerSet,
@@ -430,6 +458,12 @@ function normalizeHistoryEntry(value: unknown): WorkoutHistoryEntry | null {
       {
         exerciseId: exercise.exerciseId,
         name: exercise.name,
+        ...(exercise.kind === "cardio"
+          ? {
+              kind: "cardio" as const,
+              cardio: normalizeCardioValues(exercise.cardio),
+            }
+          : {}),
         skipped: exercise.skipped === true ? true : undefined,
         sets: exercise.sets.flatMap((set) => {
           const normalized = normalizeHistorySet(set);
@@ -453,6 +487,11 @@ function normalizeHistoryEntry(value: unknown): WorkoutHistoryEntry | null {
     durationSeconds: optionalNonNegativeNumber(value.durationSeconds),
     totalVolumeKg: optionalNonNegativeNumber(value.totalVolumeKg),
     completedSetCount: optionalNonNegativeNumber(value.completedSetCount),
+    completedCardioCount: optionalNonNegativeNumber(value.completedCardioCount),
+    cardioDurationSeconds: optionalNonNegativeNumber(
+      value.cardioDurationSeconds,
+    ),
+    cardioDistanceKm: optionalNonNegativeNumber(value.cardioDistanceKm),
     improvementCount: optionalNonNegativeNumber(value.improvementCount),
     personalBestCount: optionalNonNegativeNumber(value.personalBestCount),
     effort,
@@ -461,6 +500,7 @@ function normalizeHistoryEntry(value: unknown): WorkoutHistoryEntry | null {
 }
 
 export function setValuesForExercise(exercise: Exercise): ActiveSetValue[] {
+  if (isCardioExercise(exercise)) return [];
   return Array.from({ length: exercise.sets }, (_, setIndex) => ({
     reps: repsForSet(exercise, setIndex),
     weightKg: weightForSet(exercise, setIndex) ?? null,
@@ -471,6 +511,7 @@ export function restoreExerciseSetValues(
   exercise: Exercise,
   resumedValues?: ActiveSetValue[],
 ): ActiveSetValue[] {
+  if (isCardioExercise(exercise)) return [];
   // An active session owns its set count, including sets removed during training.
   const values = resumedValues?.length
     ? resumedValues.slice(0, 20)
@@ -771,6 +812,9 @@ export async function loadActiveSession(): Promise<ActiveSession | null> {
       completedSets,
       setValues,
       baselineSetValues,
+      ...(parsed.cardioValues
+        ? { cardioValues: normalizeCardioRecord(parsed.cardioValues) }
+        : {}),
       restSeconds: Math.max(
         15,
         Math.min(600, Math.round(finiteNumber(parsed.restSeconds, 90))),

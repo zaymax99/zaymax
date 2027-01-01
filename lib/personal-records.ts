@@ -44,7 +44,7 @@ export function findWeightRecords(
 ): WeightRecord[] {
   const records: WeightRecord[] = [];
   for (const exercise of finished) {
-    if (exercise.skipped) continue;
+    if (exercise.skipped || exercise.kind === "cardio") continue;
     const weightKg = topWeightKg(exercise.sets);
     if (weightKg <= 0) continue;
     const name = normalizedName(exercise.name);
@@ -55,6 +55,7 @@ export function findWeightRecords(
           .filter(
             (item) =>
               !item.skipped &&
+              item.kind !== "cardio" &&
               (item.exerciseId === exercise.exerciseId ||
                 normalizedName(item.name) === name),
           )
