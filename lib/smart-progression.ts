@@ -226,5 +226,6 @@ export function progressCardio(
     ),
     distanceKm: actual.distanceKm,
     inclinePercent: actual.inclinePercent,
+    speedKmh: actual.speedKmh,
   };
 }

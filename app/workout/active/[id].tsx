@@ -1678,6 +1678,7 @@ export default function ActiveWorkoutScreen() {
                       durationSeconds: value.durationSeconds,
                       distanceKm: value.distanceKm,
                       inclinePercent: value.inclinePercent,
+                      speedKmh: value.speedKmh,
                     }
                   : undefined,
             };
