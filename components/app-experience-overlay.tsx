@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "expo-router";
+import { usePathname, useRouter, type Href } from "expo-router";
 import {
   AppState,
   KeyboardAvoidingView,
@@ -65,6 +65,7 @@ export function AppExperienceOverlay() {
     reduceMotion || Platform.OS === "web" ? "none" : "fade";
   const { t } = useLanguage();
   const pathname = usePathname();
+  const router = useRouter();
   const isActiveWorkout = pathname.startsWith("/workout/active/");
   const isActiveWorkoutRef = useRef(isActiveWorkout);
   isActiveWorkoutRef.current = isActiveWorkout;
@@ -272,7 +273,7 @@ export function AppExperienceOverlay() {
     }
   }
 
-  async function skipOnboarding() {
+  async function skipOnboarding(openCoach = false) {
     if (profileSaveRef.current) return;
     profileSaveRef.current = true;
     setProfileSaving(true);
@@ -300,6 +301,7 @@ export function AppExperienceOverlay() {
       setProfile(next);
       setShowOnboarding(false);
       hapticTap();
+      if (openCoach) router.push("/training-coach" as Href);
     } catch {
       showProfileSaveError();
     } finally {
@@ -380,6 +382,41 @@ export function AppExperienceOverlay() {
                   "With three details, Zaymax can show your BMI and celebrate your birthday with you.",
                 )}
               </Text>
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={t(
+                  "Trainingsassistent starten",
+                  "Start training coach",
+                  "Uruchom asystenta treningowego",
+                )}
+                disabled={profileSaving}
+                accessibilityState={{ disabled: profileSaving }}
+                onPress={() => void skipOnboarding(true)}
+                style={{
+                  minHeight: 50,
+                  marginTop: 8,
+                  paddingHorizontal: 12,
+                  borderRadius: ZAYMAX_DESIGN.radius.round,
+                  borderCurve: "continuous",
+                  backgroundColor: ZAYMAX_DESIGN.colors.accentSoft,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: ZAYMAX_DESIGN.colors.accent,
+                    fontWeight: "600",
+                    textAlign: "center",
+                  }}
+                >
+                  {t(
+                    "Persönlichen Trainingsplan erstellen",
+                    "Create a personal training plan",
+                    "Utwórz osobisty plan treningowy",
+                  )}
+                </Text>
+              </MotionPressable>
               <ProfileForm
                 initialProfile={profile ?? undefined}
                 submitLabel={t("Profil speichern", "Save profile")}

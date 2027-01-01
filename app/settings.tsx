@@ -24,6 +24,10 @@ import {
 } from "@/lib/i18n";
 import { type AppSettings, type WeightUnit } from "@/lib/workouts";
 import {
+  normalizeProgression,
+  type ProgressionSettings,
+} from "@/lib/smart-progression";
+import {
   normalizeFeedbackSettings,
   type FeedbackSettings,
   type SoundTheme,
@@ -58,6 +62,7 @@ import {
 } from "@/lib/backup";
 import { dismissAllLockScreenReminders } from "@/lib/lock-screen-reminders";
 import { updatePinnedNoteWidget } from "@/lib/lock-screen-widget";
+import { clearStreakWidget } from "@/lib/streak-widget";
 import { getPinnedLockScreenReminder, loadReminders } from "@/lib/reminders";
 import { runJournalTask } from "@/lib/journal-tasks";
 import { runLocalDataTask } from "@/lib/local-data-operations";
@@ -90,8 +95,12 @@ export default function SettingsScreen() {
   const { fontScale } = useWindowDimensions();
   const [restSeconds, setRestSeconds] = useState(90);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
-  const [feedbackSettings, setFeedbackSettings] = useState(() =>
-    normalizeFeedbackSettings(),
+  const [feedbackSettings, setFeedbackSettings] = useState(() => ({
+    ...normalizeFeedbackSettings(),
+    smartProgression: normalizeProgression(),
+  }));
+  const progressionSettings = normalizeProgression(
+    feedbackSettings.smartProgression,
   );
   const [backupBusy, setBackupBusy] = useState(false);
   const backupBusyRef = useRef(false);
@@ -131,7 +140,10 @@ export default function SettingsScreen() {
             setRestSeconds(settings.restSeconds);
             setWeightUnit(settings.weightUnit);
             const feedback = normalizeFeedbackSettings(settings);
-            setFeedbackSettings(feedback);
+            setFeedbackSettings({
+              ...feedback,
+              smartProgression: normalizeProgression(settings.smartProgression),
+            });
             setHapticsEnabled(feedback.hapticsEnabled);
             setSettingsReady(true);
           },
@@ -192,7 +204,9 @@ export default function SettingsScreen() {
   }
 
   async function chooseFeedbackSetting(
-    patch: Partial<FeedbackSettings>,
+    patch: Partial<
+      FeedbackSettings & { smartProgression: ProgressionSettings }
+    >,
     isCurrent?: () => boolean,
   ) {
     const action = captureSettingsAction();
@@ -358,6 +372,7 @@ export default function SettingsScreen() {
       await dismissAllLockScreenReminders().catch(() => {
         synchronized = false;
       });
+      await clearStreakWidget();
     }
     try {
       const notes = await loadReminders();
@@ -792,7 +807,9 @@ export default function SettingsScreen() {
                     style={{
                       ...ZAYMAX_DESIGN.typography.caption,
                       marginTop: 2,
-                      color: active ? ZAYMAX_DESIGN.colors.accent : colors.muted,
+                      color: active
+                        ? ZAYMAX_DESIGN.colors.accent
+                        : colors.muted,
                       textAlign: "center",
                     }}
                   >
@@ -811,6 +828,108 @@ export default function SettingsScreen() {
           title={t("Training", "Training", "Trening")}
           colors={colors}
         >
+          <SettingsToggle
+            label="Smart Progression"
+            detail={t(
+              "Passt die Ziele beim nächsten Training automatisch an deine Leistung an.",
+              "Automatically adjusts targets for your next workout.",
+              "Automatycznie dostosowuje cele kolejnego treningu.",
+            )}
+            checked={progressionSettings.enabled}
+            disabled={feedbackControlsDisabled}
+            onPress={() =>
+              void chooseFeedbackSetting({
+                smartProgression: {
+                  ...progressionSettings,
+                  enabled: !progressionSettings.enabled,
+                },
+              })
+            }
+            colors={colors}
+          />
+          {progressionSettings.enabled ? (
+            <View>
+              {(
+                [
+                  ["gentle", t("Sanft", "Gentle", "Łagodny")],
+                  ["balanced", t("Ausgewogen", "Balanced", "Zrównoważony")],
+                  ["ambitious", t("Ambitioniert", "Ambitious", "Ambitny")],
+                ] as const
+              ).map(([mode, label]) => (
+                <MotionPressable
+                  key={mode}
+                  accessibilityRole="radio"
+                  accessibilityLabel={label}
+                  accessibilityState={{
+                    checked: progressionSettings.mode === mode,
+                    disabled: feedbackControlsDisabled,
+                  }}
+                  disabled={feedbackControlsDisabled}
+                  onPress={() =>
+                    void chooseFeedbackSetting({
+                      smartProgression: {
+                        ...progressionSettings,
+                        mode,
+                      },
+                    })
+                  }
+                  style={{
+                    minHeight: 48,
+                    opacity: feedbackControlsDisabled ? 0.45 : 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    paddingVertical: 8,
+                  }}
+                >
+                  <Text style={rowLabelStyle(colors)}>{label}</Text>
+                  <IconSymbol
+                    name={
+                      progressionSettings.mode === mode
+                        ? "checkmark.circle.fill"
+                        : "circle"
+                    }
+                    size={20}
+                    color={
+                      progressionSettings.mode === mode
+                        ? ZAYMAX_DESIGN.colors.accent
+                        : colors.muted
+                    }
+                  />
+                </MotionPressable>
+              ))}
+              <SettingsToggle
+                label={t("Kraft", "Strength", "Siła")}
+                checked={progressionSettings.strength}
+                disabled={feedbackControlsDisabled}
+                onPress={() =>
+                  void chooseFeedbackSetting({
+                    smartProgression: {
+                      ...progressionSettings,
+                      strength: !progressionSettings.strength,
+                    },
+                  })
+                }
+                colors={colors}
+              />
+              <SettingsToggle
+                label="Cardio"
+                checked={progressionSettings.cardio}
+                disabled={feedbackControlsDisabled}
+                onPress={() =>
+                  void chooseFeedbackSetting({
+                    smartProgression: {
+                      ...progressionSettings,
+                      cardio: !progressionSettings.cardio,
+                    },
+                  })
+                }
+                colors={colors}
+              />
+            </View>
+          ) : null}
+          <View style={rowDivider(colors.border)} />
           <SettingsToggle
             testID="settings-rest-timer-toggle"
             label={t("Pausentimer", "Rest timer", "Minutnik przerwy")}
@@ -1212,9 +1331,9 @@ export default function SettingsScreen() {
           <View testID="settings-sound-events" style={{ gap: 0 }}>
             <SettingsToggle
               label={t(
-                "Satz abgeschlossen",
-                "Set completed",
-                "Ukończona seria",
+                "Satz oder Cardio abgeschlossen",
+                "Set or cardio completed",
+                "Ukończona seria lub cardio",
               )}
               checked={feedbackSettings.soundSetComplete}
               disabled={feedbackControlsDisabled}

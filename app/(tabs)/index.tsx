@@ -1,5 +1,13 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActionSheetIOS,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Alert } from "@/lib/app-alert";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import Animated, { FadeInDown, Layout } from "react-native-reanimated";
@@ -14,6 +22,8 @@ import { ZAYMAX_DESIGN } from "@/constants/zaymax-design";
 import { useLanguage, type AppLanguage } from "@/lib/i18n";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import { workoutCardSummary } from "@/lib/workout-card-summary";
+import { chooseCoachWorkout } from "@/lib/training-coach";
+import type { Weekday } from "@/lib/reminders";
 import {
   duplicateWorkout,
   deleteWorkout,
@@ -48,9 +58,11 @@ export default function HomeScreen() {
     string | null
   >(null);
   const [workoutLoadFailed, setWorkoutLoadFailed] = useState(false);
+  const [coachDays, setCoachDays] = useState<Weekday[] | undefined>(undefined);
   const refreshGeneration = useRef(0);
   const mutationBusy = useRef(false);
   const openingWorkout = useRef(false);
+  const nativeOptionsOpen = useRef(false);
   const screenFocused = useRef(false);
   const displayedDataGeneration = useRef(getWorkoutDataGeneration());
 
@@ -78,6 +90,18 @@ export default function HomeScreen() {
     )
       return;
     const [all, activeSession] = snapshot;
+    // The journal schedule may have changed since the coach plan was generated.
+    const days = all.some((workout) => workout.coachProgram)
+      ? await import("@/lib/reminders")
+          .then((module) => module.loadTrainingDays())
+          .catch(() => undefined)
+      : undefined;
+    if (
+      generation !== refreshGeneration.current ||
+      dataGeneration !== getWorkoutDataGeneration() ||
+      mutationBusy.current
+    )
+      return;
     const validActiveId = all.some(
       (workout) => workout.id === activeSession?.workoutId,
     )
@@ -87,6 +111,7 @@ export default function HomeScreen() {
     // The active-workout/startup lifecycle handles truly orphaned sessions.
     setWorkouts(all);
     setActiveWorkoutId(validActiveId);
+    setCoachDays(days);
     setWorkoutLoadFailed(false);
   }, []);
 
@@ -101,6 +126,7 @@ export default function HomeScreen() {
         displayedDataGeneration.current = currentDataGeneration;
         setWorkouts([]);
         setActiveWorkoutId(null);
+        setExpandedWorkoutId(null);
         setWorkoutLoadFailed(false);
       }
       void refresh().catch(() => {
@@ -108,17 +134,16 @@ export default function HomeScreen() {
       });
       return () => {
         screenFocused.current = false;
+        setExpandedWorkoutId(null);
         refreshGeneration.current += 1;
       };
     }, [refresh]),
   );
-  const nextWorkout = useMemo(
-    () =>
-      workouts.find((item) => item.id === activeWorkoutId) ??
-      workouts.find((item) => !item.completedAt) ??
-      workouts[0],
-    [activeWorkoutId, workouts],
-  );
+  const nextWorkout =
+    workouts.find((item) => item.id === activeWorkoutId) ??
+    chooseCoachWorkout(workouts, new Date(), coachDays) ??
+    workouts.find((item) => !item.completedAt) ??
+    workouts[0];
   const greeting = useMemo(() => {
     if (currentHour < 12) return t("Guten Morgen", "Good morning");
     if (currentHour < 18) return t("Guten Tag", "Good afternoon");
@@ -369,6 +394,45 @@ export default function HomeScreen() {
     );
   }
 
+  function openWorkoutOptions(workout: Workout) {
+    hapticSelection();
+    if (Platform.OS !== "ios") {
+      setExpandedWorkoutId(workout.id);
+      return;
+    }
+    if (nativeOptionsOpen.current) return;
+    nativeOptionsOpen.current = true;
+    const generation = getWorkoutDataGeneration();
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        title: workout.title,
+        options: [
+          t("Bearbeiten", "Edit", "Edytuj"),
+          t("Duplizieren", "Duplicate", "Duplikuj"),
+          workout.lockedAt
+            ? t("Schutz aufheben", "Unprotect", "Odblokuj")
+            : t("Schützen", "Protect", "Chroń"),
+          t("Löschen", "Delete", "Usuń"),
+          t("Abbrechen", "Cancel", "Anuluj"),
+        ],
+        destructiveButtonIndex: 3,
+        cancelButtonIndex: 4,
+        disabledButtonIndices: duplicatingWorkoutId !== null ? [1] : [],
+        userInterfaceStyle: "dark",
+        tintColor: colors.foreground,
+      },
+      (choice) => {
+        nativeOptionsOpen.current = false;
+        if (!screenFocused.current || generation !== getWorkoutDataGeneration())
+          return;
+        if (choice === 0) editWorkout(workout);
+        else if (choice === 1) void copyWorkout(workout);
+        else if (choice === 2) void toggleLock(workout);
+        else if (choice === 3) confirmDelete(workout);
+      },
+    );
+  }
+
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
       <ScrollView
@@ -551,6 +615,91 @@ export default function HomeScreen() {
         <View style={{ marginTop: 8 }}>
           <TrainingStreak variant="tiles" />
         </View>
+        <View
+          style={{
+            marginTop: 12,
+            backgroundColor: ZAYMAX_DESIGN.colors.surface,
+            borderRadius: ZAYMAX_DESIGN.radius.card,
+            borderCurve: "continuous",
+            overflow: "hidden",
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t(
+              "Trainingsassistent öffnen",
+              "Open training coach",
+              "Otwórz asystenta treningowego",
+            )}
+            onPress={() => router.push("/training-coach" as Href)}
+            style={{
+              minHeight: 56,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+            }}
+          >
+            <IconSymbol
+              name="dumbbell.fill"
+              size={21}
+              color={ZAYMAX_DESIGN.colors.accent}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={{
+                  color: colors.foreground,
+                  fontSize: 16,
+                  fontWeight: "600",
+                }}
+              >
+                {t(
+                  "Trainingsassistent",
+                  "Training coach",
+                  "Asystent treningowy",
+                )}
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: 13 }}>
+                {t(
+                  "Dein persönlicher Trainingsplan",
+                  "Your personal training plan",
+                  "Twój osobisty plan treningowy",
+                )}
+              </Text>
+            </View>
+            <IconSymbol name="chevron.right" size={18} color={colors.muted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t(
+              "Übungsbibliothek öffnen",
+              "Open exercise library",
+              "Otwórz bibliotekę ćwiczeń",
+            )}
+            onPress={() => router.push("/exercise-library" as Href)}
+            style={{
+              minHeight: 52,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: colors.border,
+            }}
+          >
+            <IconSymbol
+              name="book.closed.fill"
+              size={20}
+              color={colors.foreground}
+            />
+            <Text style={{ flex: 1, color: colors.foreground, fontSize: 16 }}>
+              {t("Übungsbibliothek", "Exercise library", "Biblioteka ćwiczeń")}
+            </Text>
+            <IconSymbol name="chevron.right" size={18} color={colors.muted} />
+          </Pressable>
+        </View>
 
         <View
           style={{
@@ -654,12 +803,8 @@ export default function HomeScreen() {
               expanded={expandedWorkoutId === workout.id}
               colors={colors}
               language={language}
-              onToggleExpanded={() => {
-                hapticSelection();
-                setExpandedWorkoutId((current) =>
-                  current === workout.id ? null : workout.id,
-                );
-              }}
+              onToggleExpanded={() => openWorkoutOptions(workout)}
+              onCloseMenu={() => setExpandedWorkoutId(null)}
               onEdit={() => editWorkout(workout)}
               onStart={() => startWorkout(workout)}
               onToggleLock={() => void toggleLock(workout)}
@@ -753,6 +898,7 @@ function WorkoutRow({
   colors,
   language,
   onToggleExpanded,
+  onCloseMenu,
   onEdit,
   onStart,
   onToggleLock,
@@ -768,6 +914,7 @@ function WorkoutRow({
   colors: any;
   language: AppLanguage;
   onToggleExpanded: () => void;
+  onCloseMenu: () => void;
   onEdit: () => void;
   onStart: () => void;
   onToggleLock: () => void;
@@ -890,79 +1037,175 @@ function WorkoutRow({
             opacity: pressed ? 0.5 : 1,
           })}
         >
-          <IconSymbol
-            name={expanded ? "xmark" : "ellipsis"}
-            size={18}
-            color={colors.muted}
-          />
+          <IconSymbol name="ellipsis" size={18} color={colors.muted} />
         </Pressable>
       </View>
       {expanded ? (
-        <Animated.View
-          entering={softFadeIn(reduceMotion)}
-          testID={`workout-actions-${workout.id}`}
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            paddingHorizontal: 8,
-            paddingBottom: 10,
-          }}
+        <Modal
+          visible
+          transparent
+          animationType="none"
+          onRequestClose={onCloseMenu}
+          statusBarTranslucent
         >
-          <RowAction
-            label={t("Bearbeiten", "Edit", "Edytuj")}
-            accessibilityLabel={`${t("Workout bearbeiten", "Edit workout")}: ${workout.title}`}
-            onPress={onEdit}
-            color={colors.foreground}
-          />
-          <RowAction
-            testID={`duplicate-workout-${workout.id}`}
-            label={
-              isDuplicating
-                ? t("Wird dupliziert …", "Duplicating …", "Duplikowanie …")
-                : t("Duplizieren", "Duplicate", "Duplikuj")
-            }
-            accessibilityLabel={t(
-              `Workout duplizieren: ${workout.title}`,
-              `Duplicate workout: ${workout.title}`,
-              `Duplikuj trening: ${workout.title}`,
-            )}
-            accessibilityHint={t(
-              "Erstellt eine unabhängige, bearbeitbare Kopie der gespeicherten Vorlage.",
-              "Creates an independent, editable copy of the saved template.",
-              "Tworzy niezależną, edytowalną kopię zapisanego planu.",
-            )}
-            disabled={duplicateBusy}
-            busy={isDuplicating}
-            onPress={onDuplicate}
-            color={colors.foreground}
-          />
-          <RowAction
-            label={
-              workout.lockedAt
-                ? t("Schutz aufheben", "Unprotect", "Odblokuj")
-                : t("Schützen", "Protect", "Chroń")
-            }
-            accessibilityLabel={
-              workout.lockedAt
-                ? t("Workout-Schutz aufheben", "Unprotect workout")
-                : t("Workout schützen", "Protect workout")
-            }
-            onPress={onToggleLock}
-            color={colors.foreground}
-          />
-          <RowAction
-            label={t("Löschen", "Delete", "Usuń")}
-            accessibilityLabel={t("Workout löschen", "Delete workout")}
-            onPress={onDelete}
-            color={ZAYMAX_DESIGN.colors.danger}
-          />
-        </Animated.View>
+          <View
+            style={{
+              flex: 1,
+              justifyContent: "center",
+              alignItems: "center",
+              padding: 24,
+              backgroundColor: "rgba(0,0,0,0.5)",
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t(
+                "Menü schließen",
+                "Close menu",
+                "Zamknij menu",
+              )}
+              onPress={onCloseMenu}
+              style={StyleSheet.absoluteFill}
+            />
+            <Animated.View
+              entering={softFadeIn(reduceMotion)}
+              accessibilityViewIsModal
+              onAccessibilityEscape={onCloseMenu}
+              style={{
+                width: "100%",
+                maxWidth: 340,
+                maxHeight: "80%",
+                borderRadius: ZAYMAX_DESIGN.radius.card,
+                borderCurve: "continuous",
+                backgroundColor: ZAYMAX_DESIGN.colors.surfaceRaised,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: colors.border,
+                overflow: "hidden",
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingLeft: 20,
+                  paddingRight: 8,
+                  paddingVertical: 8,
+                }}
+              >
+                <Text
+                  numberOfLines={2}
+                  style={{
+                    ...ZAYMAX_DESIGN.typography.body,
+                    flex: 1,
+                    color: colors.foreground,
+                    fontWeight: "600",
+                  }}
+                >
+                  {workout.title}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("Schließen", "Close", "Zamknij")}
+                  onPress={onCloseMenu}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <IconSymbol name="xmark" size={17} color={colors.muted} />
+                </Pressable>
+              </View>
+              <ScrollView bounces={false} style={{ flexGrow: 0 }}>
+                <View
+                  testID={`workout-actions-${workout.id}`}
+                  style={{
+                    flexDirection: "column",
+                    paddingHorizontal: 8,
+                    paddingBottom: 8,
+                  }}
+                >
+                  <RowAction
+                    icon="pencil"
+                    label={t("Bearbeiten", "Edit", "Edytuj")}
+                    accessibilityLabel={`${t("Workout bearbeiten", "Edit workout")}: ${workout.title}`}
+                    onPress={() => {
+                      onCloseMenu();
+                      onEdit();
+                    }}
+                    color={colors.foreground}
+                  />
+                  <RowAction
+                    icon="doc.on.doc"
+                    testID={`duplicate-workout-${workout.id}`}
+                    label={
+                      isDuplicating
+                        ? t(
+                            "Wird dupliziert …",
+                            "Duplicating …",
+                            "Duplikowanie …",
+                          )
+                        : t("Duplizieren", "Duplicate", "Duplikuj")
+                    }
+                    accessibilityLabel={t(
+                      `Workout duplizieren: ${workout.title}`,
+                      `Duplicate workout: ${workout.title}`,
+                      `Duplikuj trening: ${workout.title}`,
+                    )}
+                    accessibilityHint={t(
+                      "Erstellt eine unabhängige, bearbeitbare Kopie der gespeicherten Vorlage.",
+                      "Creates an independent, editable copy of the saved template.",
+                      "Tworzy niezależną, edytowalną kopię zapisanego planu.",
+                    )}
+                    disabled={duplicateBusy}
+                    busy={isDuplicating}
+                    onPress={() => {
+                      onCloseMenu();
+                      onDuplicate();
+                    }}
+                    color={colors.foreground}
+                  />
+                  <RowAction
+                    icon={workout.lockedAt ? "lock.open.fill" : "lock.fill"}
+                    label={
+                      workout.lockedAt
+                        ? t("Schutz aufheben", "Unprotect", "Odblokuj")
+                        : t("Schützen", "Protect", "Chroń")
+                    }
+                    accessibilityLabel={
+                      workout.lockedAt
+                        ? t("Workout-Schutz aufheben", "Unprotect workout")
+                        : t("Workout schützen", "Protect workout")
+                    }
+                    onPress={() => {
+                      onCloseMenu();
+                      onToggleLock();
+                    }}
+                    color={colors.foreground}
+                  />
+                  <RowAction
+                    icon="trash.fill"
+                    label={t("Löschen", "Delete", "Usuń")}
+                    accessibilityLabel={t("Workout löschen", "Delete workout")}
+                    onPress={() => {
+                      onCloseMenu();
+                      onDelete();
+                    }}
+                    color={ZAYMAX_DESIGN.colors.danger}
+                  />
+                </View>
+              </ScrollView>
+            </Animated.View>
+          </View>
+        </Modal>
       ) : null}
     </Animated.View>
   );
 }
 
 function RowAction({
+  icon,
   testID,
   label,
   accessibilityLabel,
@@ -972,6 +1215,7 @@ function RowAction({
   disabled = false,
   busy = false,
 }: {
+  icon: "pencil" | "doc.on.doc" | "lock.fill" | "lock.open.fill" | "trash.fill";
   testID?: string;
   label: string;
   accessibilityLabel: string;
@@ -991,13 +1235,22 @@ function RowAction({
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 44,
-        paddingHorizontal: 10,
-        justifyContent: "center",
+        minHeight: 52,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 14,
+        borderRadius: ZAYMAX_DESIGN.radius.input,
+        borderCurve: "continuous",
+        backgroundColor: pressed
+          ? ZAYMAX_DESIGN.colors.surfaceSoft
+          : "transparent",
         opacity: disabled ? 0.4 : pressed ? 0.55 : 1,
       })}
     >
-      <Text style={{ ...ZAYMAX_DESIGN.typography.caption, color }}>
+      <IconSymbol name={icon} size={20} color={color} />
+      <Text style={{ ...ZAYMAX_DESIGN.typography.body, flexShrink: 1, color }}>
         {label}
       </Text>
     </Pressable>

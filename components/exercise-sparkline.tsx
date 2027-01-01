@@ -77,10 +77,11 @@ export function exerciseTrendLabel(
   values: readonly number[],
   unit: WeightUnit,
   t: Translate,
+  decimalComma = false,
 ): string | undefined {
   const trend = describeExerciseTrend(values);
   if (!trend) return undefined;
-  const last = displayWeight(trend.lastKg, unit);
+  const last = displayWeight(trend.lastKg, unit, decimalComma);
   if (values.length === 1) {
     return t(
       `Arbeitsgewicht ${last}`,
@@ -91,7 +92,7 @@ export function exerciseTrendLabel(
   if (trend.direction === "flat") {
     return t(`Konstant bei ${last}`, `Steady at ${last}`, `Bez zmian: ${last}`);
   }
-  const first = displayWeight(trend.firstKg, unit);
+  const first = displayWeight(trend.firstKg, unit, decimalComma);
   return t(
     `Von ${first} auf ${last}`,
     `From ${first} to ${last}`,

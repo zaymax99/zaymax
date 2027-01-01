@@ -1,3 +1,4 @@
+vi.mock("@/components/exercise-guide", () => ({ ExerciseGuide: () => null }));
 import { createRequire } from "node:module";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

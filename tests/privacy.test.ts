@@ -10,7 +10,7 @@ const privacySource = readFileSync(
 
 describe("local workout and profile privacy", () => {
   it("keeps release metadata current and lets scaled list bullets size naturally", () => {
-    expect(privacySource).toContain('Constants.expoConfig?.version ?? "1.0.3"');
+    expect(privacySource).toContain('Constants.expoConfig?.version ?? "1.0.4"');
     expect(privacySource).toContain('POLICY_VERSION = "28.09.2026"');
     expect(privacySource).not.toContain("width: 17");
     expect(privacySource).toContain("flexShrink: 0");

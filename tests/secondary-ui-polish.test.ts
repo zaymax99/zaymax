@@ -13,7 +13,7 @@ const profileScreens = [
   "components/app-experience-overlay.tsx",
 ];
 const read = (file: string) =>
-  readFileSync(path.join(process.cwd(), file), "utf8");
+  readFileSync(path.join(process.cwd(), file), "utf8").replace(/\r\n/g, "\n");
 
 describe("secondary-screen Apple UI polish", () => {
   it("keeps journal composer padding explicit on the animated card", () => {

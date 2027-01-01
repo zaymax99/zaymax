@@ -14,7 +14,7 @@ import { hapticTap } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
 
 const POLICY_VERSION = "28.09.2026";
-const APP_VERSION = Constants.expoConfig?.version ?? "1.0.3";
+const APP_VERSION = Constants.expoConfig?.version ?? "1.0.4";
 
 export default function PrivacyScreen() {
   const colors = useColors("dark");
@@ -110,23 +110,19 @@ export default function PrivacyScreen() {
         </PrivacyCard>
 
         <PrivacyCard
-          eyebrow={t(
-            "Sperrbildschirm-Widget",
-            "Lock screen widget",
-            "Widżet ekranu blokady",
-          )}
+          eyebrow={t("Widgets", "Widgets", "Widżety")}
           title={t(
-            "Deine ausgewählte Notiz auf einen Blick",
-            "Your selected note at a glance",
-            "Wybrana notatka na pierwszy rzut oka",
+            "Notiz und Trainingsserie auf einen Blick",
+            "Your note and training streak at a glance",
+            "Notatka i seria treningowa na pierwszy rzut oka",
           )}
           colors={colors}
         >
           <BodyText colors={colors}>
             {t(
-              "Wenn du einen Tagebucheintrag selbst für das Sperrbildschirm-Widget auswählst, speichert Zaymax genau diese Notiz lokal in einer gemeinsamen iOS-App-Gruppe für die App und ihre Widget-Erweiterung. Es erfolgt keine Übertragung an den Entwickler oder externe Server. Das Widget fügst du selbst über „Sperrbildschirm anpassen“ hinzu und kannst es dort jederzeit wieder entfernen. In Zaymax kann immer genau eine Notiz für das Widget ausgewählt sein.",
-              "When you select a journal entry for the Lock Screen widget, Zaymax stores only that note locally in an iOS App Group shared by the app and its widget extension. Nothing is transmitted to the developer or external servers. You add the widget yourself through Customize Lock Screen and can remove it there at any time. Exactly one note can be selected for the widget in Zaymax.",
-              "Gdy wybierzesz wpis dziennika dla widżetu ekranu blokady, Zaymax zapisze wyłącznie tę notatkę lokalnie we wspólnej grupie iOS używanej przez aplikację i rozszerzenie widżetu. Dane nie są przesyłane do twórcy ani na zewnętrzne serwery. Widżet dodajesz samodzielnie przez opcję dostosowania ekranu blokady i możesz go w każdej chwili usunąć. W Zaymax można wybrać dokładnie jedną notatkę dla widżetu.",
+              "Wenn du einen Tagebucheintrag selbst für das Sperrbildschirm-Widget auswählst, speichert Zaymax genau diese Notiz lokal in einer gemeinsamen iOS-App-Gruppe für die App und ihre Widget-Erweiterung. Es erfolgt keine Übertragung an den Entwickler oder externe Server. Das Widget fügst du selbst über „Sperrbildschirm anpassen“ hinzu und kannst es dort jederzeit wieder entfernen. In Zaymax kann immer genau eine Notiz für das Widget ausgewählt sein. Für das Serien-Widget speichert Zaymax dort außerdem deine aktuelle und beste Trainingsserie sowie, welche Tage dieser Woche geplant und erledigt sind. Beim Löschen aller lokalen Daten wird auch dieser Stand entfernt.",
+              "When you select a journal entry for the Lock Screen widget, Zaymax stores only that note locally in an iOS App Group shared by the app and its widget extension. Nothing is transmitted to the developer or external servers. You add the widget yourself through Customize Lock Screen and can remove it there at any time. Exactly one note can be selected for the widget in Zaymax. For the streak widget, Zaymax also stores your current and best training streak there, plus which days of this week are planned and done. Deleting all local data removes this as well.",
+              "Gdy wybierzesz wpis dziennika dla widżetu ekranu blokady, Zaymax zapisze wyłącznie tę notatkę lokalnie we wspólnej grupie iOS używanej przez aplikację i rozszerzenie widżetu. Dane nie są przesyłane do twórcy ani na zewnętrzne serwery. Widżet dodajesz samodzielnie przez opcję dostosowania ekranu blokady i możesz go w każdej chwili usunąć. W Zaymax można wybrać dokładnie jedną notatkę dla widżetu. Dla widżetu serii Zaymax zapisuje tam również aktualną i najlepszą serię treningową oraz to, które dni tego tygodnia są zaplanowane i ukończone. Usunięcie wszystkich danych lokalnych usuwa również te informacje.",
             )}
           </BodyText>
         </PrivacyCard>
@@ -138,8 +134,9 @@ export default function PrivacyScreen() {
         >
           <Bullet colors={colors}>
             {t(
-              "Workouts, Übungen, Sätze, Gewicht und Wiederholungen",
-              "Workouts, exercises, sets, weight and repetitions",
+              "Workouts, Übungen, Sätze, Gewicht und Wiederholungen sowie Cardio-Dauer, optionale Strecke und Steigung",
+              "Workouts, exercises, sets, weight and repetitions, plus cardio duration, optional distance and incline",
+              "Treningi, ćwiczenia, serie, ciężar i powtórzenia oraz czas cardio, opcjonalny dystans i nachylenie",
             )}
           </Bullet>
           <Bullet colors={colors}>
@@ -150,16 +147,16 @@ export default function PrivacyScreen() {
           </Bullet>
           <Bullet colors={colors}>
             {t(
-              "Tagebucheinträge, ausgewählte Trainingstage und optional die für das Sperrbildschirm-Widget gewählte Notiz",
-              "Journal entries, selected training days and, optionally, the note selected for the Lock Screen widget",
-              "Wpisy dziennika, wybrane dni treningowe oraz opcjonalnie notatka wybrana dla widżetu ekranu blokady",
+              "Tagebucheinträge, ausgewählte Trainingstage, optional die für das Sperrbildschirm-Widget gewählte Notiz und der Serienstand für das Serien-Widget",
+              "Journal entries, selected training days, optionally the note selected for the Lock Screen widget, and your streak for the streak widget",
+              "Wpisy dziennika, wybrane dni treningowe, opcjonalnie notatka wybrana dla widżetu ekranu blokady oraz stan serii dla widżetu serii",
             )}
           </Bullet>
           <Bullet colors={colors}>
             {t(
-              "Optional und manuell eingegeben: Gewicht, Größe und Geburtstag für BMI und Geburtstagsgruß",
-              "Optional and manually entered: weight, height and birthday for BMI and the birthday greeting",
-              "Opcjonalnie, wprowadzone ręcznie: masa ciała, wzrost i data urodzenia dla BMI i życzeń urodzinowych",
+              "Optional: Gewicht, Größe und Geburtstag sowie Gewichtsverlauf, Trainingsziele, Erfahrung, Ausstattung, Aktivität und Berechnungsgrundlage für den Trainingsassistenten und Ernährungsrichtwerte.",
+              "Optional: weight, height and birthday, plus weight history, training goals, experience, equipment, activity and calculation basis for the training coach and nutrition estimates.",
+              "Opcjonalnie: masa ciała, wzrost i data urodzenia oraz historia wagi, cele, doświadczenie, sprzęt, aktywność i podstawa obliczeń dla asystenta treningowego i szacunków żywieniowych.",
             )}
           </Bullet>
           <Bullet colors={colors}>
@@ -174,6 +171,13 @@ export default function PrivacyScreen() {
               "Zaymax speichert diese Daten lokal auf deinem Gerät und greift nicht auf Standort, Kontakte, Kamera oder Mikrofon zu. Betriebssystem- und Gerätebackups richten sich nach deinen Geräteeinstellungen und den Datenschutzregeln des jeweiligen Anbieters.",
               "Zaymax stores this data locally on your device and does not access location, contacts, camera or microphone. Operating-system and device backups depend on your device settings and the provider's privacy terms.",
               "Zaymax zapisuje te dane lokalnie na urządzeniu i nie korzysta z lokalizacji, kontaktów, aparatu ani mikrofonu. Kopie systemowe i kopie urządzenia zależą od ustawień urządzenia oraz zasad prywatności dostawcy.",
+            )}
+          </BodyText>
+          <BodyText colors={colors}>
+            {t(
+              "Kalorien- und Eiweißbereiche sind freiwillige Schätzungen für gesunde Erwachsene. Die Berechnung erfolgt auf dem Gerät. Du kannst sie im Trainingsassistenten deaktivieren.",
+              "Calorie and protein ranges are optional estimates for healthy adults, calculated on the device. You can disable them in Training Coach.",
+              "Zakresy kalorii i białka to dobrowolne szacunki dla zdrowych dorosłych, obliczane na urządzeniu. Można je wyłączyć w asystencie.",
             )}
           </BodyText>
         </PrivacyCard>

@@ -7,6 +7,7 @@ import {
   TrainingStreakTiles,
 } from "@/components/training-streak-card";
 import { getJournalGeneration } from "@/lib/journal-tasks";
+import { updateStreakWidget } from "@/lib/streak-widget";
 import {
   getWorkoutDataGeneration,
   loadWorkoutHistory,
@@ -72,7 +73,11 @@ export function TrainingStreak({
             journal: journalGeneration,
             day: localTrainingDate(new Date()),
           };
-          setStreak(calculateTrainingStreak(history, plan));
+          const next = calculateTrainingStreak(history, plan);
+          setStreak(next);
+          // Mirror exactly what the app shows into the home-screen widget.
+          // Best effort; unchanged payloads are skipped by the helper.
+          void updateStreakWidget(next);
         } catch {
           if (active && request === generation.current) setStreak(null);
         }

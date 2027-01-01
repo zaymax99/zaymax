@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   params: { exerciseId: "bench", name: "Brustpresse" } as {
     exerciseId?: string | string[];
     name?: string | string[];
+    kind?: string | string[];
   },
   reduceMotion: false,
   language: "de" as "de" | "en" | "pl",
@@ -111,6 +112,8 @@ vi.mock("@/lib/glass-preferences", () => ({
   useGlassPreferences: () => ({ reduceMotion: mocks.reduceMotion }),
 }));
 vi.mock("@/lib/i18n", () => ({
+  usesDecimalComma: (language: string) =>
+    language === "de" || language === "pl",
   useLanguage: () => ({
     language: mocks.language,
     locale: { de: "de-DE", en: "en-US", pl: "pl-PL" }[mocks.language],
@@ -428,6 +431,119 @@ describe.each([
 });
 
 describe("history render and interaction regressions", () => {
+  it.each(["de", "en", "pl"] as const)(
+    "renders pure Cardio history and opens its typed progress in %s",
+    async (language) => {
+      mocks.language = language;
+      const cardio = entry("cardio");
+      cardio.durationSeconds = 1800;
+      cardio.exercises = [
+        {
+          exerciseId: "run",
+          name: "Laufband",
+          kind: "cardio",
+          cardio: { durationSeconds: 1200, distanceKm: 2.4, inclinePercent: 5 },
+          sets: [],
+        },
+      ];
+      mocks.loadWorkoutHistory.mockResolvedValue([cardio]);
+      const host = new HistoryHost(TrainingHistoryScreen);
+      host.focus();
+      await host.settle();
+      const text = textOf(host.tree);
+      expect(text).toContain("20:00 min");
+      expect(text).toContain(language === "en" ? "2.4 km" : "2,4 km");
+      expect(text).toContain("5 %");
+      expect(text).not.toContain("kg");
+      expect(text).not.toContain("PR");
+      expect(
+        nodes(host.tree).filter((node) => node.type === "Svg"),
+      ).toHaveLength(0);
+      nodes(host.tree)
+        .find((node) => node.type === "Pressable")!
+        .props.onPress?.();
+      expect(mocks.router.push).toHaveBeenCalledWith({
+        pathname: "/exercise-history",
+        params: { exerciseId: "run", name: "Laufband", kind: "cardio" },
+      });
+    },
+  );
+
+  it("keeps mixed strength sets and Cardio measurements separate", async () => {
+    const mixed = entry("mixed");
+    mixed.exercises.push({
+      exerciseId: "run",
+      name: "Laufband",
+      kind: "cardio",
+      cardio: { durationSeconds: 900 },
+      sets: [],
+    });
+    mocks.loadWorkoutHistory.mockResolvedValue([mixed]);
+    const host = new HistoryHost(TrainingHistoryScreen);
+    host.focus();
+    await host.settle();
+    const text = textOf(host.tree);
+    expect(text).toContain("1 Satz");
+    expect(text).toContain("15:00 min");
+    expect(text).toContain("2000.25 kg");
+    expect(
+      nodes(host.tree).filter(
+        (node) => node.props.testID === "history-exercise-sparkline",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it.each(["de", "en", "pl"] as const)(
+    "shows Cardio recent sessions without a weight chart or same-name strength data in %s",
+    async (language) => {
+      mocks.language = language;
+      mocks.params = {
+        exerciseId: ["run", "other"],
+        name: "Laufband",
+        kind: ["cardio", "strength"],
+      };
+      const current = entry("run");
+      current.exercises = [
+        {
+          exerciseId: "run",
+          name: "Laufband",
+          kind: "cardio",
+          cardio: { durationSeconds: 1200, distanceKm: 2.4, inclinePercent: 5 },
+          sets: [],
+        },
+      ];
+      const strength = entry("strength");
+      strength.exercises[0].name = "Laufband";
+      const skipped = {
+        ...current,
+        id: "skipped",
+        exercises: [
+          {
+            ...current.exercises[0],
+            skipped: true,
+            cardio: { durationSeconds: 0 },
+          },
+        ],
+      };
+      mocks.loadWorkoutHistory.mockResolvedValue([skipped, current, strength]);
+      const host = new HistoryHost(ExerciseHistoryScreen);
+      host.focus();
+      await host.settle();
+      const text = textOf(host.tree);
+      expect(text).toContain("20:00 min");
+      expect(text).toContain("5 %");
+      expect(text).not.toContain("kg");
+      expect(text).not.toContain("2000.25");
+      expect(
+        nodes(host.tree).filter((node) => node.type === "Svg"),
+      ).toHaveLength(0);
+      expect(
+        nodes(host.tree).filter(
+          (node) => node.props.testID === "exercise-cardio-values",
+        ),
+      ).toHaveLength(1);
+    },
+  );
   it.each([true, false])(
     "honors Reduce Motion for populated history (%s)",
     async (reduceMotion) => {

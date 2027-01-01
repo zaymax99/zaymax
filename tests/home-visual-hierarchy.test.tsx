@@ -54,6 +54,9 @@ vi.mock("react-native", async () => {
   };
   return {
     Alert: { alert: vi.fn() },
+    Modal: primitive("div"),
+    Platform: { OS: "web" },
+    ActionSheetIOS: { showActionSheetWithOptions: vi.fn() },
     ScrollView: primitive("div"),
     Text: primitive("span"),
     View: primitive("div"),
@@ -217,9 +220,23 @@ describe("Home visual hierarchy", () => {
   });
 
   it.each([
-    ["de", "Heute", "Historie", "Historie öffnen", "Einstellungen öffnen", "Neues Workout"],
+    [
+      "de",
+      "Heute",
+      "Historie",
+      "Historie öffnen",
+      "Einstellungen öffnen",
+      "Neues Workout",
+    ],
     ["en", "Today", "History", "Open history", "Open settings", "New workout"],
-    ["pl", "Dzisiaj", "Historia", "Otwórz historię", "Otwórz ustawienia", "Nowy trening"],
+    [
+      "pl",
+      "Dzisiaj",
+      "Historia",
+      "Otwórz historię",
+      "Otwórz ustawienia",
+      "Nowy trening",
+    ],
   ] as const)(
     "keeps the calm %s header, history link and new-workout row readable and directly actionable",
     (language, today, history, historyLabel, settingsLabel, newWorkout) => {
@@ -322,7 +339,7 @@ describe("Home visual hierarchy", () => {
     },
   );
 
-  it("keeps one gold main action and compact plan rows with expandable 44pt actions", () => {
+  it("keeps one gold main action and compact plan rows with a separate action menu", () => {
     render([selected, active], active.id);
     const primary = find("home-primary-action");
     expect(primary.style.backgroundColor).toBe(ZAYMAX_DESIGN.colors.action);
@@ -379,7 +396,14 @@ describe("Home visual hierarchy", () => {
         find(`workout-options-${workout.id}`).props.accessibilityState,
       ).toEqual({ expanded: true });
       const strip = find(`workout-actions-${workout.id}`);
-      expect(strip.style).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
+      expect(strip.style).toMatchObject({ flexDirection: "column" });
+      expect(
+        runtime.nodes.some(
+          (node) =>
+            node.props.transparent === true &&
+            node.props.animationType === "none",
+        ),
+      ).toBe(true);
       expect(find(`duplicate-workout-${workout.id}`).props.onPress).toBeTypeOf(
         "function",
       );

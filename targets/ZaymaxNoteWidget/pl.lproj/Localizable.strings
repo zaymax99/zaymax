@@ -6,3 +6,13 @@
 "activity.rest" = "Przerwa";
 "activity.rest.done" = "Koniec przerwy";
 "activity.paused" = "wstrzymana";
+"streak.title" = "Seria Zaymax";
+"streak.description" = "Pokazuje twoją serię treningową i dni treningowe w tym tygodniu.";
+"streak.today.done" = "Dziś zaliczone";
+"streak.today.pending" = "Dziś trening";
+"streak.today.rest" = "Dziś odpoczynek";
+"streak.current" = "Seria";
+"streak.best" = "Rekord";
+"streak.setup" = "Wybierz dni treningowe w Zaymax";
+"streak.empty" = "Otwórz Zaymax, aby zobaczyć swoją serię";
+"streak.weekdays" = "P,W,Ś,C,P,S,N";

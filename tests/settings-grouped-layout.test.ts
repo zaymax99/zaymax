@@ -66,7 +66,9 @@ describe("compact grouped settings", () => {
     expect(panels).toHaveLength(5);
     const appearance = panels[0];
     expect(attribute(appearance, "testID")).toContain("settings-appearance");
-    expect(appearance.getText(file)).toContain('<AppIconPicker variant="row" />');
+    expect(appearance.getText(file)).toContain(
+      '<AppIconPicker variant="row" />',
+    );
     const training = panels.find((panel) =>
       attribute(panel, "testID")?.includes("settings-training-group"),
     );
@@ -106,8 +108,8 @@ describe("compact grouped settings", () => {
         expect(style).toContain("0.45");
       }
       if (attribute(control, "accessibilityRole")?.includes('"radio"')) {
-        expect(attribute(control, "accessibilityState")).toContain(
-          "checked: active",
+        expect(attribute(control, "accessibilityState")).toMatch(
+          /checked: (active|progressionSettings\.mode === mode)/,
         );
       }
     }

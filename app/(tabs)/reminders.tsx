@@ -859,6 +859,10 @@ export default function JournalScreen() {
               </View>
             </MotionPressable>
 
+            <View style={{ marginTop: 12 }}>
+              <ProfileBmiCard />
+            </View>
+
             <View
               style={{
                 marginTop: 28,
@@ -929,11 +933,6 @@ export default function JournalScreen() {
                 "Zapisuj myśli o życiu lub następnym treningu.",
               )}
             </Text>
-          </View>
-        }
-        ListFooterComponent={
-          <View style={{ marginTop: 28 }}>
-            <ProfileBmiCard />
           </View>
         }
         renderItem={({ item, index }) => (

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isValidBirthDate } from "./profile";
+import { normalizeCoach } from "./training-coach";
 import {
   isTrainingStreakPlan,
   TRAINING_STREAK_PLAN_KEY,
@@ -14,6 +15,14 @@ const nonNegative = z.number().finite().nonnegative();
 const reps = nonNegative.int();
 const weight = nonNegative;
 const setCount = z.number().int().min(1).max(20);
+const cardio = z
+  .object({
+    durationSeconds: nonNegative.max(86400),
+    distanceKm: nonNegative.max(1000).optional(),
+    inclinePercent: nonNegative.max(100).optional(),
+  })
+  .passthrough();
+const exerciseKind = z.enum(["strength", "cardio"]).optional();
 const uniqueIds = <T extends { id: string }>(items: T[]) =>
   new Set(items.map((item) => item.id)).size === items.length;
 
@@ -23,6 +32,8 @@ const exercise = z
   .object({
     id,
     name: z.string(),
+    kind: exerciseKind,
+    cardio: cardio.optional(),
     sets: setCount.optional(),
     reps: reps.optional(),
     repsPerSet: z.array(reps).max(20).optional(),
@@ -43,6 +54,23 @@ const workouts = z
         updatedAt: optionalDate,
         completedAt: optionalDate,
         lockedAt: optionalDate,
+        coachProgram: z
+          .object({
+            id,
+            level: z.enum(["beginner", "intermediate", "advanced"]),
+            day: z
+              .enum([
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday",
+              ])
+              .optional(),
+          })
+          .optional(),
       })
       .passthrough(),
   )
@@ -72,6 +100,9 @@ const history = z
         durationSeconds: nonNegative.optional(),
         totalVolumeKg: nonNegative.optional(),
         completedSetCount: nonNegative.int().optional(),
+        completedCardioCount: nonNegative.int().optional(),
+        cardioDurationSeconds: nonNegative.optional(),
+        cardioDistanceKm: nonNegative.optional(),
         improvementCount: nonNegative.int().optional(),
         personalBestCount: nonNegative.int().optional(),
         effort: z.enum(["leicht", "gut", "hart"]).optional(),
@@ -80,6 +111,13 @@ const history = z
             .object({
               exerciseId: id,
               name: z.string(),
+              kind: exerciseKind,
+              cardio: cardio.optional(),
+              progressionCardio: cardio.optional(),
+              progressionSets: z
+                .array(z.object({ reps, weightKg: weight.nullish() }))
+                .max(20)
+                .optional(),
               skipped: z.boolean().optional(),
               sets: z.array(historySet),
             })
@@ -109,12 +147,24 @@ const session = z
     workoutId: id,
     startedAt: date,
     activeElapsedSeconds: nonNegative.optional(),
+    cardioValues: z
+      .record(
+        z.string(),
+        cardio.extend({
+          startedAt: date.optional(),
+          completed: z.boolean().optional(),
+        }),
+      )
+      .optional(),
     skippedExercises: z.record(z.string(), z.boolean()).optional(),
     completedSets: z
       .record(z.string(), z.array(z.boolean()).max(20))
       .optional(),
     setValues: activeValues.optional(),
     baselineSetValues: activeValues.optional(),
+    substitutions: z.record(z.string(), exercise).optional(),
+    progressionSets: activeValues.optional(),
+    progressionCardio: z.record(z.string(), cardio).optional(),
     restSeconds: z.number().finite().min(15).max(600).optional(),
     restRemaining: nonNegative.max(600).optional(),
     restEndsAt: optionalDate,
@@ -143,6 +193,14 @@ const schemas: Record<string, z.ZodTypeAny> = {
       soundRestComplete: z.boolean().optional(),
       soundWorkoutComplete: z.boolean().optional(),
       soundRestInBackground: z.boolean().optional(),
+      smartProgression: z
+        .object({
+          enabled: z.boolean(),
+          mode: z.enum(["gentle", "balanced", "ambitious"]),
+          strength: z.boolean(),
+          cardio: z.boolean(),
+        })
+        .optional(),
     })
     .passthrough(),
   "zaymax.profile.v1": z
@@ -151,6 +209,19 @@ const schemas: Record<string, z.ZodTypeAny> = {
       heightCm: z.number().finite().min(80).max(250).optional(),
       birthDate: birthday.optional(),
       onboardingCompleted: z.boolean().optional(),
+      coach: z
+        .unknown()
+        .refine((value) => Boolean(normalizeCoach(value)))
+        .optional(),
+      weightHistory: z
+        .array(
+          z.object({
+            date: birthday,
+            weightKg: z.number().finite().min(20).max(500),
+          }),
+        )
+        .max(730)
+        .optional(),
       updatedAt: optionalDate,
     })
     .passthrough(),

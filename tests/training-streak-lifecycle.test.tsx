@@ -19,6 +19,7 @@ const runtime = vi.hoisted(() => ({
   loadHistory: vi.fn(),
   loadPlan: vi.fn(),
   push: vi.fn(),
+  updateWidget: vi.fn(),
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -43,6 +44,9 @@ vi.mock("@/lib/workouts", () => ({
   getWorkoutDataGeneration: () => runtime.workoutGeneration,
   runWorkoutDataTask: (task: () => Promise<unknown>) => task(),
   loadWorkoutHistory: runtime.loadHistory,
+}));
+vi.mock("@/lib/streak-widget", () => ({
+  updateStreakWidget: runtime.updateWidget,
 }));
 vi.mock("@/lib/training-streak-plan", () => ({
   loadTrainingStreakPlan: runtime.loadPlan,
@@ -136,6 +140,7 @@ beforeEach(() => {
   runtime.loadHistory.mockReset().mockResolvedValue(history);
   runtime.loadPlan.mockReset().mockResolvedValue(schedule);
   runtime.appState.mockReturnValue({ remove: runtime.removeListener });
+  runtime.updateWidget.mockResolvedValue("updated");
 });
 afterEach(() => {
   for (const host of hosts.splice(0)) host.blur();
@@ -164,6 +169,32 @@ describe("connected training streak lifecycle", () => {
       expect(host.streak()?.current).toBe(0);
     },
   );
+  it("mirrors each displayed streak into the home-screen widget", async () => {
+    const host = new StreakHost();
+    host.focus();
+    await settle();
+    expect(runtime.updateWidget).toHaveBeenCalledTimes(1);
+    expect(runtime.updateWidget).toHaveBeenLastCalledWith(host.streak());
+    runtime.workoutGeneration += 1;
+    runtime.loadHistory.mockResolvedValue([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runtime.updateWidget).toHaveBeenCalledTimes(2);
+    expect(runtime.updateWidget).toHaveBeenLastCalledWith(
+      expect.objectContaining({ current: 0, today: "pending" }),
+    );
+  });
+
+  it("does not mirror a read that was invalidated before it finished", async () => {
+    const host = new StreakHost();
+    const pending = deferred<WorkoutHistoryEntry[]>();
+    runtime.loadHistory.mockReturnValueOnce(pending.promise);
+    host.focus();
+    runtime.workoutGeneration += 1;
+    pending.resolve(history);
+    await settle();
+    expect(runtime.updateWidget).not.toHaveBeenCalled();
+  });
+
   it("does not read storage again on unchanged one-second ticks", async () => {
     const host = new StreakHost();
     host.focus();

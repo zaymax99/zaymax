@@ -53,8 +53,9 @@ export const MotionPressable = forwardRef<View, MotionPressableProps>(
     const [pressed, setPressed] = useState(false);
     const [hovered, setHovered] = useState(false);
     const scale = useSharedValue(1);
+    const pressState = { pressed, hovered };
     const resolvedStyle =
-      typeof style === "function" ? style({ pressed, hovered }) : style;
+      typeof style === "function" ? style(pressState) : style;
     const baseTransform = StyleSheet.flatten(resolvedStyle)?.transform;
     const transforms = Array.isArray(baseTransform) ? baseTransform : [];
     const canAnimate =

@@ -29,8 +29,10 @@ import {
 } from "@/lib/workouts";
 import { useColors } from "@/hooks/use-colors";
 import { hapticTap } from "@/lib/haptics";
-import { useLanguage, type AppLanguage } from "@/lib/i18n";
+import { useLanguage, usesDecimalComma, type AppLanguage } from "@/lib/i18n";
 import { describeExerciseTrend, topSetWeightKg } from "@/lib/exercise-progress";
+import { formatCardioValues, isPerformedCardio } from "@/lib/cardio";
+import { formatWorkoutDuration } from "@/lib/workout-duration";
 
 const { colors: palette, radius, spacing, typography } = ZAYMAX_DESIGN;
 const PROGRESS_GOLD = palette.accent;
@@ -49,10 +51,12 @@ type ExerciseSession = {
 export default function ExerciseHistoryScreen() {
   const colors = useColors("dark");
   const { language, locale, t } = useLanguage();
+  const decimalComma = usesDecimalComma(language);
   const router = useRouter();
   const params = useLocalSearchParams<{
     exerciseId?: string | string[];
     name?: string | string[];
+    kind?: string | string[];
   }>();
   // Repeated query parameters (including links opened outside the app) are
   // arrays at runtime. Normalize before matching or rendering the exercise.
@@ -60,6 +64,9 @@ export default function ExerciseHistoryScreen() {
     ? params.exerciseId[0]
     : params.exerciseId;
   const name = Array.isArray(params.name) ? params.name[0] : params.name;
+  const kindParam = Array.isArray(params.kind) ? params.kind[0] : params.kind;
+  const requestedKind =
+    kindParam === "cardio" || kindParam === "strength" ? kindParam : undefined;
   const [sessions, setSessions] = useState<ExerciseSession[]>([]);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
   const refreshGeneration = useRef(0);
@@ -97,9 +104,13 @@ export default function ExerciseHistoryScreen() {
         entry.exercises
           .filter(
             (exercise) =>
-              exercise.exerciseId === exerciseId ||
-              exercise.name.trim().toLocaleLowerCase("de-DE") ===
-                normalizedName,
+              ((exerciseId !== undefined &&
+                exercise.exerciseId === exerciseId) ||
+                (normalizedName !== "" &&
+                  exercise.name.trim().toLocaleLowerCase("de-DE") ===
+                    normalizedName)) &&
+              (requestedKind === undefined ||
+                (exercise.kind ?? "strength") === requestedKind),
           )
           .map((exercise) => ({
             id: `${entry.id}-${exercise.exerciseId}`,
@@ -118,13 +129,21 @@ export default function ExerciseHistoryScreen() {
             maxReps: Math.max(0, ...exercise.sets.map((set) => set.reps)),
           })),
       );
-      setSessions(entries);
+      // Old links have no kind. Use the latest matching exercise so a reused
+      // name never blends strength repetitions with cardio measurements.
+      const selectedKind =
+        requestedKind ?? entries[0]?.exercise.kind ?? "strength";
+      setSessions(
+        entries.filter(
+          (session) => (session.exercise.kind ?? "strength") === selectedKind,
+        ),
+      );
       setWeightUnit(settings.weightUnit);
     } finally {
       // Replacement also invalidates cached history when the read rejects.
       clearReplacedHistory();
     }
-  }, [exerciseId, name]);
+  }, [exerciseId, name, requestedKind]);
 
   useFocusEffect(
     useCallback(() => {
@@ -138,10 +157,29 @@ export default function ExerciseHistoryScreen() {
   );
 
   const performedSessions = useMemo(
-    () => sessions.filter((session) => !session.exercise.skipped),
+    () =>
+      sessions.filter(
+        (session) =>
+          !session.exercise.skipped &&
+          (session.exercise.kind !== "cardio" ||
+            isPerformedCardio(session.exercise.cardio)),
+      ),
     [sessions],
   );
   const chartSessions = performedSessions.slice(0, 8);
+  const cardioView =
+    requestedKind === "cardio" || sessions[0]?.exercise.kind === "cardio";
+  const cardioDurationSeconds = performedSessions.reduce(
+    (sum, session) => sum + (session.exercise.cardio?.durationSeconds ?? 0),
+    0,
+  );
+  const cardioDistanceKm = performedSessions.reduce(
+    (sum, session) => sum + (session.exercise.cardio?.distanceKm ?? 0),
+    0,
+  );
+  const latestCardio = performedSessions.find(
+    (session) => (session.exercise.cardio?.durationSeconds ?? 0) > 0,
+  )?.exercise.cardio;
   const chartUsesVolume = chartSessions.some((session) => session.volumeKg > 0);
 
   const stats = useMemo(
@@ -172,7 +210,12 @@ export default function ExerciseHistoryScreen() {
         .reverse(),
     [performedSessions],
   );
-  const trendLabel = exerciseTrendLabel(progressWeights, weightUnit, t);
+  const trendLabel = exerciseTrendLabel(
+    progressWeights,
+    weightUnit,
+    t,
+    decimalComma,
+  );
   const trendUp = (describeExerciseTrend(progressWeights)?.changeKg ?? 0) > 0;
 
   return (
@@ -236,7 +279,7 @@ export default function ExerciseHistoryScreen() {
             padding: 20,
           }}
         >
-          {trendLabel ? (
+          {!cardioView && trendLabel ? (
             <View
               testID="exercise-progress-trend"
               style={{
@@ -274,73 +317,136 @@ export default function ExerciseHistoryScreen() {
               rowGap: 16,
             }}
           >
-            <StatCard
-              label={t("Bestes Gewicht", "Best weight")}
-              value={
-                stats.bestWeightKg
-                  ? displayWeight(stats.bestWeightKg, weightUnit)
-                  : "—"
-              }
-              colors={colors}
-            />
-            <StatCard
-              label={t("Beste Wiederholungen", "Best repetitions")}
-              value={stats.bestReps ? String(stats.bestReps) : "—"}
-              colors={colors}
-            />
-            <StatCard
-              label={t("Einheiten", "Sessions")}
-              value={String(performedSessions.length)}
-              colors={colors}
-            />
-            <StatCard
-              label={t("Gesamtvolumen", "Total volume")}
-              value={
-                stats.totalVolumeKg
-                  ? displayWeight(stats.totalVolumeKg, weightUnit)
-                  : `0 ${weightUnit}`
-              }
-              colors={colors}
-            />
+            {cardioView ? (
+              <>
+                <StatCard
+                  label={t("Zuletzt", "Last session", "Ostatnia sesja")}
+                  value={
+                    latestCardio
+                      ? formatCardioValues(latestCardio, locale)
+                      : "—"
+                  }
+                  colors={colors}
+                />
+                <StatCard
+                  label={t(
+                    "Cardio-Zeit gesamt",
+                    "Total cardio time",
+                    "Łączny czas cardio",
+                  )}
+                  value={
+                    cardioDurationSeconds > 0
+                      ? formatWorkoutDuration(cardioDurationSeconds, language)
+                      : "—"
+                  }
+                  colors={colors}
+                />
+                <StatCard
+                  label={t("Einheiten", "Sessions", "Sesje")}
+                  value={String(performedSessions.length)}
+                  colors={colors}
+                />
+                {cardioDistanceKm > 0 ? (
+                  <StatCard
+                    label={t(
+                      "Distanz gesamt",
+                      "Total distance",
+                      "Łączny dystans",
+                    )}
+                    value={`${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(cardioDistanceKm)} km`}
+                    colors={colors}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <>
+                <StatCard
+                  label={t("Bestes Gewicht", "Best weight")}
+                  value={
+                    stats.bestWeightKg
+                      ? displayWeight(
+                          stats.bestWeightKg,
+                          weightUnit,
+                          decimalComma,
+                        )
+                      : "—"
+                  }
+                  colors={colors}
+                />
+                <StatCard
+                  label={t("Beste Wiederholungen", "Best repetitions")}
+                  value={stats.bestReps ? String(stats.bestReps) : "—"}
+                  colors={colors}
+                />
+                <StatCard
+                  label={t("Einheiten", "Sessions")}
+                  value={String(performedSessions.length)}
+                  colors={colors}
+                />
+                <StatCard
+                  label={t("Gesamtvolumen", "Total volume")}
+                  value={
+                    stats.totalVolumeKg
+                      ? displayWeight(
+                          stats.totalVolumeKg,
+                          weightUnit,
+                          decimalComma,
+                        )
+                      : `0 ${weightUnit}`
+                  }
+                  colors={colors}
+                />
+              </>
+            )}
           </View>
         </View>
 
-        <View
-          style={{
-            marginTop: 12,
-            borderRadius: radius.card,
-            borderCurve: "continuous",
-            backgroundColor: palette.surface,
-            padding: spacing.card,
-          }}
-        >
-          <Text
-            style={{ ...typography.sectionTitle, color: colors.foreground }}
+        {!cardioView ? (
+          <View
+            style={{
+              marginTop: 12,
+              borderRadius: radius.card,
+              borderCurve: "continuous",
+              backgroundColor: palette.surface,
+              padding: spacing.card,
+            }}
           >
-            {chartUsesVolume
-              ? t("Trainingsvolumen", "Training volume")
-              : t("Wiederholungen", "Repetitions")}
-          </Text>
-          <ProgressChart
-            sessions={chartSessions}
-            useVolume={chartUsesVolume}
-            colors={colors}
-          />
-          <Text
-            testID="exercise-chart-caption"
-            style={{ ...typography.caption, color: colors.muted, marginTop: 6 }}
-          >
-            {chartSessions.length === 0
-              ? t("Noch keine Einheit", "No sessions yet", "Brak jednostek")
-              : chartSessions.length === 1
-                ? t("Die letzte Einheit", "Last session", "Ostatnia jednostka")
-                : t(
-                    `Die letzten ${chartSessions.length} Einheiten · älteste bis neueste`,
-                    `Last ${chartSessions.length} sessions · oldest to newest`,
-                    `${chartSessions.length <= 4 ? "Ostatnie" : "Ostatnich"} ${chartSessions.length} ${chartSessions.length <= 4 ? "jednostki" : "jednostek"} · od najstarszej do najnowszej`,
-                  )}
-          </Text>
-        </View>
+            <Text
+              style={{ ...typography.sectionTitle, color: colors.foreground }}
+            >
+              {chartUsesVolume
+                ? t("Trainingsvolumen", "Training volume")
+                : t("Wiederholungen", "Repetitions")}
+            </Text>
+            <ProgressChart
+              sessions={chartSessions}
+              useVolume={chartUsesVolume}
+              colors={colors}
+            />
+            <Text
+              testID="exercise-chart-caption"
+              style={{
+                ...typography.caption,
+                color: colors.muted,
+                marginTop: 6,
+              }}
+            >
+              {chartSessions.length === 0
+                ? t("Noch keine Einheit", "No sessions yet", "Brak jednostek")
+                : chartSessions.length === 1
+                  ? t(
+                      "Die letzte Einheit",
+                      "Last session",
+                      "Ostatnia jednostka",
+                    )
+                  : t(
+                      `Die letzten ${chartSessions.length} Einheiten · älteste bis neueste`,
+                      `Last ${chartSessions.length} sessions · oldest to newest`,
+                      `${chartSessions.length <= 4 ? "Ostatnie" : "Ostatnich"} ${chartSessions.length} ${chartSessions.length <= 4 ? "jednostki" : "jednostek"} · od najstarszej do najnowszej`,
+                    )}
+            </Text>
+          </View>
+        ) : null}
 
         <Text
           style={{
@@ -410,14 +516,31 @@ export default function ExerciseHistoryScreen() {
                 >
                   {session.exercise.skipped
                     ? t("Übersprungen", "Skipped", "Pominięto")
-                    : `${session.exercise.sets.length} ${
-                        session.exercise.sets.length === 1
-                          ? t("Satz", "set", "seria")
-                          : t("Sätze", "sets", "serie")
-                      }`}
+                    : session.exercise.kind === "cardio"
+                      ? "Cardio"
+                      : `${session.exercise.sets.length} ${
+                          session.exercise.sets.length === 1
+                            ? t("Satz", "set", "seria")
+                            : t("Sätze", "sets", "serie")
+                        }`}
                 </Text>
               </View>
-              {session.exercise.skipped ? null : (
+              {session.exercise.skipped ? null : session.exercise.kind ===
+                "cardio" ? (
+                <Text
+                  testID="exercise-cardio-values"
+                  style={{
+                    ...typography.body,
+                    fontWeight: "600",
+                    color: colors.foreground,
+                    marginTop: 10,
+                  }}
+                >
+                  {session.exercise.cardio
+                    ? formatCardioValues(session.exercise.cardio, locale)
+                    : "—"}
+                </Text>
+              ) : (
                 <View style={{ marginTop: 10 }}>
                   {session.exercise.sets.map((set) => (
                     <View
@@ -454,7 +577,11 @@ export default function ExerciseHistoryScreen() {
                         >
                           {set.reps} {t("Wdh.", "reps")} ·{" "}
                           {set.weightKg
-                            ? displayWeight(set.weightKg, weightUnit)
+                            ? displayWeight(
+                                set.weightKg,
+                                weightUnit,
+                                decimalComma,
+                              )
                             : t("ohne Gewicht", "no weight")}
                         </Text>
                         {set.repsPersonalBest || set.weightPersonalBest ? (

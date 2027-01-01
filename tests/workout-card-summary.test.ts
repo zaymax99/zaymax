@@ -57,10 +57,10 @@ describe("compact workout cards", () => {
     expect(home).toContain("minHeight: 64");
     expect(home).toContain("minHeight: 44");
     expect(home).toContain("onPress={onToggleExpanded}");
-    expect(home).toContain("onPress={onEdit}");
+    expect(home).toContain("onEdit();");
     expect(home).toContain("onPress={onStart}");
-    expect(home).toContain("onPress={onToggleLock}");
-    expect(home).toContain("onPress={onDelete}");
+    expect(home).toContain("onToggleLock();");
+    expect(home).toContain("onDelete();");
     const editor = readFileSync(
       path.join(process.cwd(), "app/workout/[id].tsx"),
       "utf8",

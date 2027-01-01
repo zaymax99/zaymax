@@ -1,3 +1,4 @@
+vi.mock("@/components/exercise-guide", () => ({ ExerciseGuide: () => null }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ActiveWorkoutScreen from "../app/workout/active/[id]";
@@ -1473,9 +1474,9 @@ describe("active workout asynchronous safety", () => {
     // Focus mode exposes one checkbox for the focused set and advances to the
     // next open set after each completion, so two presses complete both sets.
     for (let index = 0; index < 2; index++) {
-      nodes(host.tree)
-        .find((node) => node.props.accessibilityRole === "checkbox")!
-        .props.onPress!();
+      nodes(host.tree).find(
+        (node) => node.props.accessibilityRole === "checkbox",
+      )!.props.onPress!();
       await host.settle();
     }
     expect(mocks.sound.mock.calls.map((call) => call[0])).toEqual([
@@ -1548,6 +1549,7 @@ describe("active workout asynchronous safety", () => {
   });
 
   it("still allows skipped zero-repetition drafts without recording them as performed sets", async () => {
+    const original = JSON.parse(storage.get("zaymax.workouts.builder.v1")!)[0];
     storage.set(
       "zaymax.active-session.v1",
       JSON.stringify({
@@ -1565,6 +1567,9 @@ describe("active workout asynchronous safety", () => {
       skipped: true,
       sets: [],
     });
+    expect(
+      JSON.parse(storage.get("zaymax.workouts.builder.v1")!)[0].completedAt,
+    ).toBe(original.completedAt);
   });
   it("resumes only after previous pending session writes have finished", async () => {
     let release!: () => void;
@@ -1838,50 +1843,55 @@ describe("progressive overload and finish moment", () => {
         typeof node.type === "function" && node.type.name === "NumberField",
     )[1];
 
-  it("suggests +2.5 kg after all sets hit their target and applies it with one tap", async () => {
+  it("automatically progresses the next workout only when enabled and preserves the baseline on resume", async () => {
+    storage.delete("zaymax.active-session.v1");
+    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
+    storage.set(
+      "zaymax.settings.v1",
+      JSON.stringify({
+        restSeconds: 90,
+        weightUnit: "kg",
+        smartProgression: {
+          enabled: true,
+          mode: "balanced",
+          strength: true,
+          cardio: true,
+        },
+      }),
+    );
+    const host = new ScreenHost();
+    await host.settle();
+    expect(suggestionChip(host)).toBeUndefined();
+    expect(weightField(host).props.value).toBe(50);
+    const saved = JSON.parse(
+      storage.get("zaymax.active-session.v1")!,
+    ) as ActiveSession;
+    expect(saved.setValues.bench).toEqual([{ reps: 11, weightKg: 50 }]);
+    expect(saved.baselineSetValues.bench).toEqual([{ reps: 10, weightKg: 50 }]);
+    expect(saved.progressionSets?.bench).toEqual(saved.setValues.bench);
+    expect(
+      nodes(host.tree).some(
+        (node) => node.props.testID === "active-smart-progression",
+      ),
+    ).toBe(true);
+    host.unmount();
+    const resumed = new ScreenHost();
+    await resumed.settle();
+    expect(
+      JSON.parse(storage.get("zaymax.active-session.v1")!).setValues.bench,
+    ).toEqual(saved.setValues.bench);
+  });
+
+  it("leaves new workouts unchanged by default", async () => {
     storage.delete("zaymax.active-session.v1");
     storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
     const host = new ScreenHost();
     await host.settle();
-    const chip = suggestionChip(host)!;
-    expect(chip.props.label).toBe("Vorschlag: 52,5 kg");
-    expect(chip.props.applied).toBe(false);
-    expect(weightField(host).props.value).toBe(50);
-    (chip.props.onPress as () => void)();
-    await host.settle();
-    expect(weightField(host).props.value).toBe(52.5);
-    const applied = suggestionChip(host)!;
-    expect(applied.props.applied).toBe(true);
-    expect(applied.props.onPress).toBeUndefined();
-    const saved = JSON.parse(
-      storage.get("zaymax.active-session.v1")!,
-    ) as ActiveSession;
-    expect(saved.setValues.bench).toEqual([{ reps: 10, weightKg: 52.5 }]);
-    // Completed sets and the "last time" baseline are left untouched.
-    expect(saved.baselineSetValues.bench).toEqual([{ reps: 10, weightKg: 50 }]);
+    expect(suggestionChip(host)).toBeUndefined();
+    expect(
+      JSON.parse(storage.get("zaymax.active-session.v1")!).setValues.bench,
+    ).toEqual([{ reps: 10, weightKg: 50 }]);
   });
-
-  it("offers no suggestion after a missed target, for bodyweight work or when all sets are done", async () => {
-    storage.delete("zaymax.active-session.v1");
-    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(8)]));
-    let host = new ScreenHost();
-    await host.settle();
-    expect(suggestionChip(host)).toBeUndefined();
-
-    storage.delete("zaymax.active-session.v1");
-    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10, 0)]));
-    host = new ScreenHost();
-    await host.settle();
-    expect(suggestionChip(host)).toBeUndefined();
-
-    // The default resumed session already has its only set checked.
-    storage.set("zaymax.active-session.v1", JSON.stringify(session));
-    storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
-    host = new ScreenHost();
-    await host.settle();
-    expect(suggestionChip(host)).toBeUndefined();
-  });
-
   it("shows a new top weight on the finish moment", async () => {
     storage.set("zaymax.workout-history.v1", JSON.stringify([lastTime(10)]));
     const host = new ScreenHost();

@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { normalizeCoach, type CoachPreferences } from "./training-coach";
 
 import {
   getProfileGeneration,
@@ -7,6 +8,8 @@ import {
 } from "./profile-tasks";
 
 export type UserProfile = {
+  coach?: CoachPreferences;
+  weightHistory?: { date: string; weightKg: number }[];
   weightKg?: number;
   heightCm?: number;
   birthDate?: string;
@@ -43,11 +46,15 @@ export async function saveProfile(
   try {
     return await runProfileTask(
       async () => {
-        await AsyncStorage.setItem(
-          PROFILE_STORAGE_KEY,
-          JSON.stringify(normalized),
-        );
-        return normalized;
+        const latest = normalized.coach ? await loadProfile() : undefined;
+        const next = normalized.coach
+          ? recordProfileWeight({
+              ...normalized,
+              weightHistory: latest?.weightHistory ?? normalized.weightHistory,
+            })
+          : normalized;
+        await AsyncStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next));
+        return next;
       },
       { generation },
     );
@@ -67,6 +74,32 @@ export function normalizeProfile(profile: Partial<UserProfile>): UserProfile {
     : undefined;
   return {
     onboardingCompleted: Boolean(profile.onboardingCompleted),
+    ...(normalizeCoach(profile.coach)
+      ? { coach: normalizeCoach(profile.coach) }
+      : {}),
+    ...(Array.isArray(profile.weightHistory)
+      ? {
+          weightHistory: [
+            ...new Map(
+              profile.weightHistory
+                .filter(
+                  (item) =>
+                    item &&
+                    isValidBirthDate(item.date) &&
+                    Number.isFinite(item.weightKg) &&
+                    item.weightKg >= 20 &&
+                    item.weightKg <= 500,
+                )
+                .map((item) => [
+                  item.date,
+                  { date: item.date, weightKg: item.weightKg },
+                ]),
+            ).values(),
+          ]
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .slice(-730),
+        }
+      : {}),
     weightKg:
       Number.isFinite(weightKg) && weightKg >= 20 && weightKg <= 500
         ? Number(weightKg.toFixed(1))
@@ -78,6 +111,27 @@ export function normalizeProfile(profile: Partial<UserProfile>): UserProfile {
     birthDate,
     updatedAt:
       typeof profile.updatedAt === "string" ? profile.updatedAt : undefined,
+  };
+}
+
+export function recordProfileWeight(
+  profile: UserProfile,
+  now = new Date(),
+): UserProfile {
+  if (!profile.weightKg || !Number.isFinite(profile.weightKg)) return profile;
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const history = profile.weightHistory ?? [];
+  if (
+    history.at(-1)?.weightKg === profile.weightKg &&
+    history.at(-1)?.date !== date
+  )
+    return profile;
+  return {
+    ...profile,
+    weightHistory: [
+      ...history.filter((item) => item.date !== date),
+      { date, weightKg: profile.weightKg },
+    ].slice(-730),
   };
 }
 

@@ -6,3 +6,13 @@
 "activity.rest" = "Pause";
 "activity.rest.done" = "Pause vorbei";
 "activity.paused" = "pausiert";
+"streak.title" = "Zaymax Serie";
+"streak.description" = "Zeigt deine Trainingsserie und die Trainingstage dieser Woche.";
+"streak.today.done" = "Heute erledigt";
+"streak.today.pending" = "Heute trainieren";
+"streak.today.rest" = "Heute Ruhetag";
+"streak.current" = "Serie";
+"streak.best" = "Rekord";
+"streak.setup" = "Trainingstage in Zaymax wählen";
+"streak.empty" = "Öffne Zaymax, um deine Serie zu sehen";
+"streak.weekdays" = "M,D,M,D,F,S,S";

@@ -6,3 +6,13 @@
 "activity.rest" = "Rest";
 "activity.rest.done" = "Rest done";
 "activity.paused" = "paused";
+"streak.title" = "Zaymax Streak";
+"streak.description" = "Shows your training streak and this week's training days.";
+"streak.today.done" = "Done today";
+"streak.today.pending" = "Train today";
+"streak.today.rest" = "Rest day";
+"streak.current" = "Streak";
+"streak.best" = "Best";
+"streak.setup" = "Choose training days in Zaymax";
+"streak.empty" = "Open Zaymax to see your streak";
+"streak.weekdays" = "M,T,W,T,F,S,S";

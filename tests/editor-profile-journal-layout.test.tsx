@@ -1,3 +1,4 @@
+vi.mock("@/components/exercise-guide", () => ({ ExerciseGuide: () => null }));
 import { createRequire } from "node:module";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,10 @@ import { ProfileForm } from "../components/profile-form";
 import { DEFAULT_FEEDBACK_SETTINGS } from "../lib/feedback-settings";
 import type { Exercise } from "../lib/workouts";
 
+vi.mock("@/lib/streak-widget", () => ({
+  clearStreakWidget: vi.fn(async () => "unsupported"),
+  updateStreakWidget: vi.fn(async () => "unsupported"),
+}));
 vi.mock("@/lib/workout-live-activity", () => ({
   startWorkoutActivity: vi.fn(async () => "unsupported"),
   updateWorkoutActivity: vi.fn(async () => "unsupported"),
@@ -724,7 +729,7 @@ describe("rendered settings with large text", () => {
       const switches = nodes("Pressable").filter(
         (node) => node.props.accessibilityRole === "switch",
       );
-      expect(switches).toHaveLength(8);
+      expect(switches).toHaveLength(9);
       for (const row of switches) {
         expect(row.style).toMatchObject({
           minHeight: 52,

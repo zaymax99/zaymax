@@ -59,6 +59,22 @@ const history = [
 ];
 
 describe("topSetWeightKg", () => {
+  it("never plots cardio as weight even if a damaged record contains sets", () => {
+    const cardio = exercise([[10, 100]], {
+      kind: "cardio",
+      cardio: { durationSeconds: 1200 },
+    });
+    expect(topSetWeightKg(cardio)).toBeUndefined();
+    expect(buildExerciseProgressSeries([entry("1", [cardio])], cardio)).toEqual(
+      [],
+    );
+    expect(
+      buildExerciseProgressSeries(history, {
+        exerciseId: "bench",
+        kind: "cardio",
+      }),
+    ).toEqual([]);
+  });
   it("uses the heaviest performed set", () => {
     expect(
       topSetWeightKg(

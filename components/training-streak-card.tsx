@@ -276,9 +276,9 @@ export function TrainingStreakCard({
           }}
         >
           {t(
-            "Ein abgeschlossenes Workout mit mindestens einem erledigten Satz zählt pro geplantem Trainingstag einmal. Ruhetage unterbrechen deine Serie nicht. Nach einem verpassten Trainingstag beginnt die aktuelle Serie am Folgetag bei null. Dein Bestwert bleibt erhalten.",
-            "Finish a workout with at least one completed set to count once per scheduled training day. Rest days never break your streak. After a missed training day, the current streak resets the next day. Your best stays saved.",
-            "Ukończ trening z co najmniej jedną wykonaną serią, aby zaliczyć zaplanowany dzień. Dni odpoczynku nie przerywają serii. Po opuszczonym dniu treningowym aktualna seria zeruje się następnego dnia. Najlepszy wynik zostaje.",
+            "Ein abgeschlossenes Workout mit mindestens einem erledigten Satz oder einer abgeschlossenen Cardio-Einheit mit erfasster Dauer zählt pro geplantem Trainingstag einmal. Ruhetage unterbrechen deine Serie nicht. Nach einem verpassten Trainingstag beginnt die aktuelle Serie am Folgetag bei null. Dein Bestwert bleibt erhalten.",
+            "Finish a workout with at least one completed set or a completed cardio session with recorded time to count once per scheduled training day. Rest days never break your streak. After a missed training day, the current streak resets the next day. Your best stays saved.",
+            "Ukończ trening z co najmniej jedną wykonaną serią lub ukończonym cardio z zapisanym czasem, aby zaliczyć zaplanowany dzień. Dni odpoczynku nie przerywają serii. Po opuszczonym dniu treningowym aktualna seria zeruje się następnego dnia. Najlepszy wynik zostaje.",
           )}
         </Text>
       ) : null}
@@ -389,6 +389,24 @@ export function TrainingStreakTiles({
             ? t("Diese Woche", "This week", "Ten tydzień")
             : t("Tage wählen", "Choose days", "Wybierz dni")}
         </Text>
+        {planned ? (
+          <Text
+            style={{
+              ...label,
+              marginTop: 4,
+              color:
+                streak.today === "completed"
+                  ? ZAYMAX_DESIGN.colors.accent
+                  : colors.muted,
+            }}
+          >
+            {streak.today === "completed"
+              ? t("Heute geschafft", "Today completed", "Dziś ukończono")
+              : streak.today === "pending"
+                ? t("Heute Training", "Training today", "Dziś trening")
+                : t("Ruhetag", "Rest day", "Dzień odpoczynku")}
+          </Text>
+        ) : null}
       </MotionPressable>
       <View
         testID="training-streak-current-tile"

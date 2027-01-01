@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassMaterial } from "@/components/glass-material";
 import { ProfileForm } from "@/components/profile-form";
+import { nutritionEstimate } from "@/lib/training-coach";
 import { KeyboardDismissButton } from "@/components/keyboard-dismiss-button";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { MotionPressable } from "@/components/motion-pressable";
@@ -44,6 +45,109 @@ const BMI_COLORS: Record<BmiLevel, string> = {
   elevated: "#F28A4B",
   high: "#F06D75",
 };
+
+function NutritionCard({ profile }: { profile: UserProfile }) {
+  const { t, locale } = useLanguage();
+  const colors = useColors("dark");
+  const estimate = nutritionEstimate(
+    profile.coach,
+    profile.weightKg,
+    profile.heightCm,
+    calculateAge(profile.birthDate),
+  );
+  if (!profile.coach?.nutrition) return null;
+  return (
+    <View
+      style={{
+        marginTop: 16,
+        padding: 18,
+        gap: 12,
+        backgroundColor: ZAYMAX_DESIGN.colors.surface,
+        borderRadius: ZAYMAX_DESIGN.radius.card,
+        borderCurve: "continuous",
+      }}
+    >
+      <Text
+        style={{ color: colors.foreground, fontSize: 21, fontWeight: "600" }}
+      >
+        {t("Ernährung · täglich", "Daily nutrition", "Odżywianie · dziennie")}
+      </Text>
+      {estimate ? (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {[
+              {
+                label: t("Kalorien", "Calories", "Kalorie"),
+                value: `${estimate.caloriesLow.toLocaleString(locale)}–${estimate.caloriesHigh.toLocaleString(locale)} kcal`,
+              },
+              {
+                label: t("Eiweiß", "Protein", "Białko"),
+                value: `${estimate.proteinLow}–${estimate.proteinHigh} g`,
+              },
+            ].map((metric) => (
+              <View
+                key={metric.label}
+                style={{
+                  flex: 1,
+                  minWidth: 120,
+                  backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
+                  borderRadius: ZAYMAX_DESIGN.radius.input,
+                  borderCurve: "continuous",
+                  padding: 12,
+                  gap: 5,
+                }}
+              >
+                <Text style={{ color: colors.muted, fontSize: 13 }}>
+                  {metric.label}
+                </Text>
+                <Text
+                  style={{
+                    color: ZAYMAX_DESIGN.colors.accent,
+                    fontSize: 20,
+                    fontWeight: "600",
+                  }}
+                >
+                  {metric.value}
+                </Text>
+              </View>
+            ))}
+          </View>
+          <Text style={{ color: colors.muted, fontSize: 14 }}>
+            {t(
+              "Geschätzter Ruhebedarf",
+              "Estimated resting energy",
+              "Szacunkowy metabolizm spoczynkowy",
+            )}{" "}
+            · {estimate.resting} kcal
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 14 }}>
+            {t(
+              "Geschätzter Erhaltungsbedarf",
+              "Estimated maintenance",
+              "Szacunkowe utrzymanie wagi",
+            )}{" "}
+            · {estimate.maintenance} kcal
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>
+            {t(
+              "Orientierungsbereiche, keine Pflichtziele. Schätzung nach Mifflin–St Jeor und ISSN. Bedarf kann individuell abweichen.",
+              "Approximate ranges, not mandatory targets. Estimated using Mifflin–St Jeor and ISSN. Individual needs vary.",
+              "Zakresy orientacyjne. Szacunki wg Mifflin–St Jeor i ISSN. Rzeczywiste potrzeby mogą się różnić.",
+            )}
+          </Text>
+        </>
+      ) : (
+        <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 20 }}>
+          {t(
+            "Mit den aktuellen Angaben ist keine geeignete Schätzung verfügbar. Über den Trainingsassistenten kannst du deine Angaben ändern oder die Richtwerte deaktivieren.",
+            "No suitable estimate is available for your current information. Update your details or disable estimates in Training Coach.",
+            "Brak odpowiedniego szacunku dla tych danych. Zmień dane lub wyłącz szacunki w asystencie.",
+          )}
+        </Text>
+      )}
+    </View>
+  );
+}
 
 export function ProfileBmiCard() {
   const colors = useColors("dark");
@@ -109,6 +213,7 @@ export function ProfileBmiCard() {
   }
 
   const bmi = useMemo(() => calculateBmi(profile), [profile]);
+  const adultBmi = (calculateAge(profile.birthDate) ?? 0) >= 20;
   const level = bmi === undefined ? undefined : bmiLevel(bmi);
   const isComplete = Boolean(
     profile.weightKg && profile.heightCm && profile.birthDate,
@@ -258,92 +363,104 @@ export function ProfileBmiCard() {
               />
             </View>
 
-            <View
-              style={{
-                marginTop: 16,
-                borderRadius: ZAYMAX_DESIGN.radius.nested,
-                borderCurve: "continuous",
-                backgroundColor: colors.background,
-                padding: 16,
-              }}
-            >
+            {adultBmi ? (
               <View
                 style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  gap: 12,
-                  alignItems: "center",
-                  justifyContent: "space-between",
+                  marginTop: 16,
+                  borderRadius: ZAYMAX_DESIGN.radius.nested,
+                  borderCurve: "continuous",
+                  backgroundColor: colors.background,
+                  padding: 16,
                 }}
               >
-                <View>
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      ...ZAYMAX_DESIGN.typography.eyebrow,
-                    }}
-                  >
-                    BMI
-                  </Text>
-                  <Text
-                    style={{
-                      marginTop: 3,
-                      color: colors.foreground,
-                      fontSize: 32,
-                      fontWeight: "700",
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  >
-                    {formatProfileNumber(bmi, locale)}
-                  </Text>
-                </View>
                 <View
                   style={{
-                    alignItems: "flex-end",
-                    flexShrink: 1,
-                    minWidth: 0,
-                    maxWidth: "100%",
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 12,
+                    alignItems: "center",
+                    justifyContent: "space-between",
                   }}
                 >
-                  <View
-                    style={{
-                      width: 34,
-                      height: 34,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: ZAYMAX_DESIGN.radius.round,
-                      borderCurve: "continuous",
-                      borderWidth: 1,
-                      borderColor: BMI_COLORS[level],
-                      backgroundColor: `${BMI_COLORS[level]}18`,
-                    }}
-                  >
+                  <View>
                     <Text
                       style={{
-                        color: BMI_COLORS[level],
-                        fontSize: 17,
-                        fontWeight: "700",
+                        color: colors.muted,
+                        ...ZAYMAX_DESIGN.typography.eyebrow,
                       }}
                     >
-                      {bmiIndicator(level)}
+                      BMI
+                    </Text>
+                    <Text
+                      style={{
+                        marginTop: 3,
+                        color: colors.foreground,
+                        fontSize: 32,
+                        fontWeight: "700",
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {formatProfileNumber(bmi, locale)}
                     </Text>
                   </View>
-                  <Text
+                  <View
                     style={{
-                      marginTop: 2,
-                      color: BMI_COLORS[level],
-                      fontSize: 13,
-                      lineHeight: 19,
-                      fontWeight: "600",
-                      textAlign: "right",
+                      alignItems: "flex-end",
+                      flexShrink: 1,
+                      minWidth: 0,
+                      maxWidth: "100%",
                     }}
                   >
-                    {bmiLabel(level, t)}
-                  </Text>
+                    <View
+                      style={{
+                        width: 34,
+                        height: 34,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderRadius: ZAYMAX_DESIGN.radius.round,
+                        borderCurve: "continuous",
+                        borderWidth: 1,
+                        borderColor: BMI_COLORS[level],
+                        backgroundColor: `${BMI_COLORS[level]}18`,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: BMI_COLORS[level],
+                          fontSize: 17,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {bmiIndicator(level)}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        marginTop: 2,
+                        color: BMI_COLORS[level],
+                        fontSize: 13,
+                        lineHeight: 19,
+                        fontWeight: "600",
+                        textAlign: "right",
+                      }}
+                    >
+                      {bmiLabel(level, t)}
+                    </Text>
+                  </View>
                 </View>
+                <BmiScale bmi={bmi} colors={colors} />
               </View>
-              <BmiScale bmi={bmi} colors={colors} />
-            </View>
+            ) : (
+              <Text
+                style={{ color: colors.muted, fontSize: 14, marginTop: 16 }}
+              >
+                {t(
+                  "Die BMI-Einstufung für Erwachsene wird ab 20 Jahren angezeigt.",
+                  "Adult BMI categories are shown from age 20.",
+                  "Kategorie BMI dla dorosłych są wyświetlane od 20. roku życia.",
+                )}
+              </Text>
+            )}
 
             <Text
               style={{
@@ -396,6 +513,50 @@ export function ProfileBmiCard() {
         )}
       </View>
 
+      {profile.coach ? <NutritionCard profile={profile} /> : null}
+      {profile.weightHistory?.length ? (
+        <View
+          style={{
+            marginTop: 16,
+            padding: 18,
+            gap: 12,
+            backgroundColor: ZAYMAX_DESIGN.colors.surface,
+            borderRadius: ZAYMAX_DESIGN.radius.card,
+            borderCurve: "continuous",
+          }}
+        >
+          <Text
+            style={{
+              color: colors.foreground,
+              fontSize: 21,
+              fontWeight: "600",
+            }}
+          >
+            {t("Gewichtsverlauf", "Weight history", "Historia wagi")}
+          </Text>
+          {profile.weightHistory
+            .slice(-5)
+            .reverse()
+            .map((entry) => (
+              <View
+                key={entry.date}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <Text style={{ color: colors.muted }}>
+                  {formatBirthDate(entry.date, locale)}
+                </Text>
+                <Text style={{ color: colors.foreground, fontWeight: "600" }}>
+                  {formatProfileNumber(entry.weightKg, locale)} kg
+                </Text>
+              </View>
+            ))}
+        </View>
+      ) : null}
       <Modal
         visible={editVisible}
         transparent

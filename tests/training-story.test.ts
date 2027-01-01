@@ -12,6 +12,25 @@ const story = {
 };
 
 describe("training story copy", () => {
+  it.each(["de", "en", "pl"] as const)(
+    "keeps Cardio time distinct from workout duration in %s",
+    (language) => {
+      const copy = trainingStoryCopy(
+        { ...story, cardioDurationSeconds: 1200, cardioDistanceKm: 2.4 },
+        language,
+      );
+      expect(copy.minutes).toBe(61);
+      expect(copy.cardioMinutes).toBe("20");
+      expect(copy.cardioSummary).toContain(
+        language === "en" ? "2.4 km" : "2,4 km",
+      );
+      expect(copy.minuteLabel).not.toBe("MIN");
+      expect(
+        trainingStoryCopy({ ...story, cardioDurationSeconds: 1200 }, language)
+          .cardioSummary,
+      ).not.toContain("km");
+    },
+  );
   it("builds the German story values", () => {
     expect(trainingStoryCopy(story, "de")).toMatchObject({
       minutes: 61,

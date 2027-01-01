@@ -1,4 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { normalizeProgression } from "./smart-progression";
+import {
+  formatCardioValues,
+  isCardioExercise,
+  normalizeCardioValues,
+  normalizeCardioRecord,
+  normalizeCardioGoals,
+} from "./cardio";
 
 import type { AppLanguage } from "@/lib/i18n";
 import { createWorkoutDuplicate } from "./workout-duplication";
@@ -7,9 +15,20 @@ import {
   type FeedbackSettings,
 } from "./feedback-settings";
 
+export type CardioValues = {
+  durationSeconds: number;
+  distanceKm?: number;
+  inclinePercent?: number;
+};
+export type ActiveCardioValue = CardioValues & {
+  startedAt?: string;
+  completed?: boolean;
+};
 export type Exercise = {
   id: string;
   name: string;
+  kind?: "strength" | "cardio";
+  cardio?: CardioValues;
   sets: number;
   reps: number;
   repsPerSet: number[];
@@ -18,6 +37,11 @@ export type Exercise = {
   note?: string;
 };
 export type Workout = {
+  coachProgram?: {
+    id: string;
+    day?: import("./reminders").Weekday;
+    level: import("./training-coach").CoachPreferences["level"];
+  };
   id: string;
   title: string;
   exercises: Exercise[];
@@ -29,6 +53,10 @@ export type Workout = {
 export type ActiveSetValue = { reps: number; weightKg: number | null };
 export type SetGains = { repsGain: number; weightGainKg: number };
 export type ActiveSession = {
+  substitutions?: Record<string, Exercise>;
+  progressionSets?: Record<string, ActiveSetValue[]>;
+  progressionCardio?: Record<string, CardioValues>;
+  cardioValues?: Record<string, ActiveCardioValue>;
   workoutId: string;
   startedAt: string;
   activeElapsedSeconds: number;
@@ -54,6 +82,10 @@ export type WorkoutHistorySet = {
   weightPersonalBest?: boolean;
 };
 export type WorkoutHistoryExercise = {
+  progressionSets?: ActiveSetValue[];
+  progressionCardio?: CardioValues;
+  kind?: "strength" | "cardio";
+  cardio?: CardioValues;
   exerciseId: string;
   name: string;
   skipped?: boolean;
@@ -61,6 +93,9 @@ export type WorkoutHistoryExercise = {
 };
 export type WorkoutEffort = "leicht" | "gut" | "hart";
 export type WorkoutHistoryEntry = {
+  completedCardioCount?: number;
+  cardioDurationSeconds?: number;
+  cardioDistanceKm?: number;
   id: string;
   workoutId: string;
   workoutTitle: string;
@@ -76,6 +111,7 @@ export type WorkoutHistoryEntry = {
 };
 export type WeightUnit = "kg" | "lbs";
 export type AppSettings = {
+  smartProgression?: import("./smart-progression").ProgressionSettings;
   restSeconds: number;
   weightUnit: WeightUnit;
 } & Partial<FeedbackSettings>;
@@ -269,6 +305,12 @@ function normalizeExercise(value: unknown): Exercise | null {
   const exercise: Exercise = {
     id: value.id,
     name: value.name,
+    ...(value.kind === "cardio"
+      ? {
+          kind: "cardio" as const,
+          cardio: normalizeCardioValues(value.cardio) ?? { durationSeconds: 0 },
+        }
+      : {}),
     sets,
     reps,
     repsPerSet: rawRepsPerSet,
@@ -313,6 +355,32 @@ function normalizeWorkout(value: unknown): Workout | null {
   return {
     id: value.id,
     title: value.title,
+    ...(isRecord(value.coachProgram) &&
+    typeof value.coachProgram.id === "string" &&
+    ["beginner", "intermediate", "advanced"].includes(
+      String(value.coachProgram.level),
+    )
+      ? {
+          coachProgram: {
+            id: value.coachProgram.id,
+            level: value.coachProgram.level as
+              | "beginner"
+              | "intermediate"
+              | "advanced",
+            ...([
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday",
+            ].includes(String(value.coachProgram.day))
+              ? { day: value.coachProgram.day as import("./reminders").Weekday }
+              : {}),
+          },
+        }
+      : {}),
     exercises,
     createdAt: optionalString(value.createdAt) ?? updatedAt,
     updatedAt,
@@ -430,7 +498,28 @@ function normalizeHistoryEntry(value: unknown): WorkoutHistoryEntry | null {
       {
         exerciseId: exercise.exerciseId,
         name: exercise.name,
+        ...(exercise.kind === "cardio"
+          ? {
+              kind: "cardio" as const,
+              cardio: normalizeCardioValues(exercise.cardio),
+            }
+          : {}),
         skipped: exercise.skipped === true ? true : undefined,
+        ...(Array.isArray(exercise.progressionSets)
+          ? {
+              progressionSets: exercise.progressionSets
+                .map(normalizeActiveSetValue)
+                .filter((set): set is ActiveSetValue => set !== null)
+                .slice(0, 20),
+            }
+          : {}),
+        ...(exercise.progressionCardio
+          ? {
+              progressionCardio: normalizeCardioValues(
+                exercise.progressionCardio,
+              ),
+            }
+          : {}),
         sets: exercise.sets.flatMap((set) => {
           const normalized = normalizeHistorySet(set);
           return normalized ? [normalized] : [];
@@ -453,6 +542,11 @@ function normalizeHistoryEntry(value: unknown): WorkoutHistoryEntry | null {
     durationSeconds: optionalNonNegativeNumber(value.durationSeconds),
     totalVolumeKg: optionalNonNegativeNumber(value.totalVolumeKg),
     completedSetCount: optionalNonNegativeNumber(value.completedSetCount),
+    completedCardioCount: optionalNonNegativeNumber(value.completedCardioCount),
+    cardioDurationSeconds: optionalNonNegativeNumber(
+      value.cardioDurationSeconds,
+    ),
+    cardioDistanceKm: optionalNonNegativeNumber(value.cardioDistanceKm),
     improvementCount: optionalNonNegativeNumber(value.improvementCount),
     personalBestCount: optionalNonNegativeNumber(value.personalBestCount),
     effort,
@@ -461,6 +555,7 @@ function normalizeHistoryEntry(value: unknown): WorkoutHistoryEntry | null {
 }
 
 export function setValuesForExercise(exercise: Exercise): ActiveSetValue[] {
+  if (isCardioExercise(exercise)) return [];
   return Array.from({ length: exercise.sets }, (_, setIndex) => ({
     reps: repsForSet(exercise, setIndex),
     weightKg: weightForSet(exercise, setIndex) ?? null,
@@ -471,6 +566,7 @@ export function restoreExerciseSetValues(
   exercise: Exercise,
   resumedValues?: ActiveSetValue[],
 ): ActiveSetValue[] {
+  if (isCardioExercise(exercise)) return [];
   // An active session owns its set count, including sets removed during training.
   const values = resumedValues?.length
     ? resumedValues.slice(0, 20)
@@ -771,6 +867,29 @@ export async function loadActiveSession(): Promise<ActiveSession | null> {
       completedSets,
       setValues,
       baselineSetValues,
+      ...(isRecord(parsed.substitutions)
+        ? {
+            substitutions: Object.fromEntries(
+              Object.entries(parsed.substitutions).flatMap(
+                ([originalId, value]) => {
+                  const replacement = normalizeExercise(value);
+                  return replacement && replacement.id !== originalId
+                    ? [[originalId, replacement]]
+                    : [];
+                },
+              ),
+            ),
+          }
+        : {}),
+      ...(parsed.progressionSets
+        ? { progressionSets: normalizeSetValueRecord(parsed.progressionSets) }
+        : {}),
+      ...(parsed.progressionCardio
+        ? { progressionCardio: normalizeCardioGoals(parsed.progressionCardio) }
+        : {}),
+      ...(parsed.cardioValues
+        ? { cardioValues: normalizeCardioRecord(parsed.cardioValues) }
+        : {}),
       restSeconds: Math.max(
         15,
         Math.min(600, Math.round(finiteNumber(parsed.restSeconds, 90))),
@@ -979,6 +1098,9 @@ export async function loadSettings(): Promise<AppSettings> {
       ),
       weightUnit: parsed.weightUnit === "lbs" ? "lbs" : "kg",
       ...normalizeFeedbackSettings(parsed),
+      ...(parsed.smartProgression
+        ? { smartProgression: normalizeProgression(parsed.smartProgression) }
+        : {}),
     };
   } catch {
     return {
@@ -991,10 +1113,15 @@ export async function loadSettings(): Promise<AppSettings> {
 export async function saveSettings(settings: AppSettings) {
   await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
-export function displayWeight(weightKg: number | undefined, unit: WeightUnit) {
+export function displayWeight(
+  weightKg: number | undefined,
+  unit: WeightUnit,
+  decimalComma = false,
+) {
   if (weightKg === undefined || !Number.isFinite(weightKg)) return "";
   const value = unit === "lbs" ? weightKg * 2.20462 : weightKg;
-  return `${Number(value.toFixed(2))} ${unit}`;
+  const text = String(Number(value.toFixed(2)));
+  return `${decimalComma ? text.replace(".", ",") : text} ${unit}`;
 }
 export function toKg(value: number, unit: WeightUnit) {
   return unit === "lbs" ? value / 2.20462 : value;
@@ -1041,6 +1168,8 @@ export function exerciseSummary(
     if (language === "de") return "Keine Übung";
     return language === "pl" ? "Brak ćwiczenia" : "No exercise";
   }
+  if (isCardioExercise(exercise))
+    return `Cardio · ${formatCardioValues(exercise.cardio ?? { durationSeconds: 0 }, language === "de" ? "de-DE" : language === "pl" ? "pl-PL" : "en-US")}`;
   const weights = resizeWeightsPerSet(exercise, exercise.sets);
   const hasWeight = weights.some(
     (weight) => typeof weight === "number" && weight > 0,

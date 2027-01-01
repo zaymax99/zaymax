@@ -134,6 +134,8 @@ vi.mock("@/lib/glass-preferences", () => ({
 vi.mock("@/lib/i18n", async () => {
   const { polishTranslationFor } = await import("../lib/i18n-pl");
   return {
+    usesDecimalComma: (language: string) =>
+      language === "de" || language === "pl",
     useLanguage: () => ({
       language: runtime.language,
       locale: { de: "de-DE", en: "en-US", pl: "pl-PL" }[runtime.language],

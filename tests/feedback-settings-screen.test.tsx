@@ -36,6 +36,10 @@ const runtime = vi.hoisted(() => ({
   generation: 0,
 }));
 
+vi.mock("@/lib/streak-widget", () => ({
+  clearStreakWidget: vi.fn(async () => "unsupported"),
+  updateStreakWidget: vi.fn(async () => "unsupported"),
+}));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useState: (initial: unknown) => {
@@ -546,6 +550,39 @@ describe("timer and sound settings screen", () => {
       "Einstellung nicht gespeichert",
       expect.any(String),
     );
+  });
+
+  it("persists opt-in, intensity and individual smart progression switches", async () => {
+    renderSettings();
+    expect(control("Smart Progression").props.accessibilityState).toMatchObject(
+      { checked: false },
+    );
+    await press("Smart Progression");
+    renderCurrentSettings();
+    expect(control("Smart Progression").props.accessibilityState).toMatchObject(
+      { checked: true },
+    );
+    await press("Ambitioniert");
+    renderCurrentSettings();
+    await press("Cardio");
+    expect(runtime.updateSettings).toHaveBeenLastCalledWith({
+      smartProgression: {
+        enabled: true,
+        mode: "ambitious",
+        strength: true,
+        cardio: false,
+      },
+    });
+    renderCurrentSettings();
+    await press("Smart Progression");
+    expect(runtime.updateSettings).toHaveBeenLastCalledWith({
+      smartProgression: {
+        enabled: false,
+        mode: "ambitious",
+        strength: true,
+        cardio: false,
+      },
+    });
   });
 
   it.each([

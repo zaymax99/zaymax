@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   workoutGeneration: 0,
   clearActiveSession: vi.fn(),
   alert: vi.fn(),
+  platform: { OS: "web" },
+  actionSheet: vi.fn(),
   router: { push: vi.fn() },
   dimensions: { width: 390, fontScale: 1 },
   currentHour: 9,
@@ -40,6 +42,9 @@ vi.mock("react", () => ({
 }));
 vi.mock("react-native", () => ({
   Alert: { alert: mocks.alert },
+  Modal: "Modal",
+  Platform: mocks.platform,
+  ActionSheetIOS: { showActionSheetWithOptions: mocks.actionSheet },
   ScrollView: "ScrollView",
   Text: "Text",
   View: "View",
@@ -203,6 +208,7 @@ beforeEach(() => {
   mocks.dimensions = { width: 390, fontScale: 1 };
   mocks.workoutGeneration = 0;
   mocks.currentHour = 9;
+  mocks.platform.OS = "web";
   vi.stubGlobal("React", {
     Fragment: "Fragment",
     createElement: (
@@ -241,6 +247,50 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("home screen session and mutation safety", () => {
+  it("uses the native iOS menu without expanding the row and keeps deletion behind confirmation", async () => {
+    mocks.platform.OS = "ios";
+    const host = new HomeHost();
+    host.focus();
+    await host.settle();
+    const open = host.card().onToggleExpanded as () => void;
+    open();
+    open();
+    expect(mocks.actionSheet).toHaveBeenCalledOnce();
+    const [options, select] = mocks.actionSheet.mock.lastCall!;
+    expect(options).toMatchObject({
+      options: [
+        "Bearbeiten",
+        "Duplizieren",
+        "Schützen",
+        "Löschen",
+        "Abbrechen",
+      ],
+      cancelButtonIndex: 4,
+      destructiveButtonIndex: 3,
+      userInterfaceStyle: "dark",
+    });
+    expect(host.card().expanded).toBe(false);
+    select(3);
+    expect(mocks.deleteWorkout).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Workout löschen?",
+      expect.any(String),
+      expect.any(Array),
+    );
+  });
+
+  it("ignores a native menu choice after leaving Home", async () => {
+    mocks.platform.OS = "ios";
+    const host = new HomeHost();
+    host.focus();
+    await host.settle();
+    (host.card().onToggleExpanded as () => void)();
+    const select = mocks.actionSheet.mock.lastCall![1];
+    host.blur();
+    select(1);
+    expect(mocks.duplicateWorkout).not.toHaveBeenCalled();
+  });
+
   it("opens a workout only once for rapid taps and permits opening after returning Home", async () => {
     const host = new HomeHost();
     host.focus();
@@ -403,7 +453,7 @@ describe("home screen session and mutation safety", () => {
     expect(mocks.saveWorkouts).not.toHaveBeenCalled();
   });
 
-  it("keeps compact plan rows readable with wrapping 44px row actions", async () => {
+  it("keeps compact plan rows readable with actions in a separate dismissible menu", async () => {
     stored = [{ ...workout, title: "A very long push workout title" }];
     const host = new HomeHost();
     host.focus();
@@ -413,10 +463,16 @@ describe("home screen session and mutation safety", () => {
     const card = nodes(host.tree).find(
       (node) => node.props.workout?.id === "push",
     )!;
-    const row = nodes((card.type as (props: Node["props"]) => unknown)(card.props));
-    const start = row.find((node) => node.props.testID === "workout-start-push")!;
+    const row = nodes(
+      (card.type as (props: Node["props"]) => unknown)(card.props),
+    );
+    const start = row.find(
+      (node) => node.props.testID === "workout-start-push",
+    )!;
     const startStyle = (
-      start.props.style as (state: { pressed: boolean }) => Record<string, unknown>
+      start.props.style as (state: {
+        pressed: boolean;
+      }) => Record<string, unknown>
     )({ pressed: false });
     // The tappable row shrinks instead of pushing the options button away.
     expect(startStyle).toMatchObject({ flex: 1, minWidth: 0 });
@@ -442,9 +498,14 @@ describe("home screen session and mutation safety", () => {
       (node) => node.props.testID === "workout-actions-push",
     )!;
     expect(strip.props.style).toMatchObject({
-      flexDirection: "row",
-      flexWrap: "wrap",
+      flexDirection: "column",
     });
+    const modal = row.find((node) => node.type === "Modal")!;
+    expect(modal.props.transparent).toBe(true);
+    expect(modal.props.animationType).toBe("none");
+    (modal.props.onRequestClose as () => void)();
+    host.render();
+    expect(host.card().expanded).toBe(false);
     const actions = nodes(strip.props.children).filter(
       (node) => typeof node.type === "function",
     );

@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   refreshHaptics: vi.fn(),
   router: { dismissAll: vi.fn(), replace: vi.fn(), push: vi.fn() },
 }));
+vi.mock("@/lib/streak-widget", () => ({
+  clearStreakWidget: vi.fn(async () => "unsupported"),
+  updateStreakWidget: vi.fn(async () => "unsupported"),
+}));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useState: (initial: unknown) => [initial, vi.fn()],

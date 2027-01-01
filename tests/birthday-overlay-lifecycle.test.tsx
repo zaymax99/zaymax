@@ -50,7 +50,10 @@ vi.mock("react-native-reanimated", () => ({
   withSequence: (...values: unknown[]) => values.at(-1),
   withTiming: (value: unknown) => value,
 }));
-vi.mock("expo-router", () => ({ usePathname: () => runtime.pathname }));
+vi.mock("expo-router", () => ({
+  usePathname: () => runtime.pathname,
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
     getItem: runtime.getItem,

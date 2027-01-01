@@ -90,11 +90,14 @@ const data: TrainingStoryData = {
   personalBestCount: 999,
   skippedExerciseCount: 2,
 };
-function render(language: "de" | "en" | "pl" = "de") {
+function render(
+  language: "de" | "en" | "pl" = "de",
+  storyData: TrainingStoryData = data,
+) {
   runtime.nodes = [];
   const ref = React.createRef<never>();
   const html = renderToStaticMarkup(
-    <TrainingStory ref={ref} data={data} language={language} />,
+    <TrainingStory ref={ref} data={storyData} language={language} />,
   );
   return { html, ref };
 }
@@ -107,6 +110,50 @@ afterEach(() => vi.unstubAllGlobals());
 afterAll(() => runtime.restoreAssetLoader());
 
 describe("rendered fixed-format training Story", () => {
+  it.each(["de", "en", "pl"] as const)(
+    "shares a pure Cardio session without empty strength metrics in %s",
+    (language) => {
+      const cardio: TrainingStoryData = {
+        ...data,
+        exerciseCount: 1,
+        completedSets: 0,
+        personalBestCount: 0,
+        skippedExerciseCount: 0,
+        durationSeconds: 1800,
+        completedCardioCount: 1,
+        cardioDurationSeconds: 1200,
+        cardioDistanceKm: 2.4,
+      };
+      const { html } = render(language, cardio);
+      const copy = trainingStoryCopy(cardio, language);
+      expect(html).toContain(copy.minuteLabel);
+      expect(html).toContain(copy.cardioSummary);
+      expect(html).toContain(copy.cardioCompleteLabel);
+      expect(html).not.toContain(copy.bestLabel);
+      expect(html).not.toContain(copy.setLabel);
+      const texts = runtime.nodes.filter((node) => node.kind === "Text");
+      expect(texts.some((node) => node.props.children === 30)).toBe(true);
+      expect(texts.some((node) => node.props.children === "20")).toBe(true);
+    },
+  );
+
+  it("includes strength sets and a separate Cardio total in a mixed story", () => {
+    const mixed = {
+      ...data,
+      completedCardioCount: 1,
+      cardioDurationSeconds: 1200,
+    };
+    const { html } = render("de", mixed);
+    const copy = trainingStoryCopy(mixed, "de");
+    expect(html).toContain(copy.setLabel);
+    expect(html).toContain(copy.bestLabel);
+    expect(html).toContain("Cardio · 20 min");
+    expect(html).not.toContain("km");
+    expect(
+      runtime.nodes.some((node) => node.props.children === data.completedSets),
+    ).toBe(true);
+  });
+
   it.each([180, 250, 360])(
     "scales all four content blocks into a complete 9:16 canvas at %i px",
     (width) => {

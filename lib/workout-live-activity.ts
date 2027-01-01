@@ -48,6 +48,7 @@ export type WorkoutActivitySession = WorkoutActivityIdentity & {
 };
 
 export type WorkoutActivityState = {
+  exerciseKind?: "strength" | "cardio";
   exerciseName: string;
   /** 1-based set number of the focused set. */
   setNumber: number;
@@ -64,6 +65,7 @@ export type WorkoutActivityState = {
 };
 
 type NativeStatePayload = {
+  exerciseKind?: "cardio";
   exerciseName: string;
   setNumber: number;
   setCount: number;
@@ -121,6 +123,7 @@ export function toNativeWorkoutActivityState(
 
   return {
     exerciseName: cleanText(state.exerciseName, "—"),
+    ...(state.exerciseKind === "cardio" ? { exerciseKind: "cardio" as const } : {}),
     setNumber: Math.min(positiveInt(state.setNumber, 1), setCount),
     setCount,
     exerciseNumber: Math.min(

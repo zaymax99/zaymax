@@ -8,7 +8,7 @@ export function useKeyboardState({ waitForDidHide = false } = {}) {
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
-      let blurTimeout: ReturnType<typeof setTimeout> | undefined;
+      let blurTimeout: number | undefined;
       const isTextField = (target: EventTarget | null) => {
         const element = target as HTMLElement | null;
         return Boolean(

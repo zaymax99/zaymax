@@ -31,11 +31,18 @@ import {
 } from "@/lib/workouts";
 import { useColors } from "@/hooks/use-colors";
 import { hapticTap } from "@/lib/haptics";
-import { useLanguage, type AppLanguage } from "@/lib/i18n";
+import { useLanguage, usesDecimalComma, type AppLanguage } from "@/lib/i18n";
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import { formatWorkoutDuration } from "@/lib/workout-duration";
 import { buildExerciseProgressSeries } from "@/lib/exercise-progress";
-import { formatHistoryVolume, withHistorySummary } from "@/lib/workout-history";
+import {
+  formatHistoryVolume,
+  withHistorySummary,
+  hasPerformedStrength,
+  hasPerformedWorkout,
+} from "@/lib/workout-history";
+import { monthlyProgress } from "@/lib/training-coach";
+import { formatCardioValues } from "@/lib/cardio";
 
 const { colors: palette, radius, typography, motion } = ZAYMAX_DESIGN;
 const PROGRESS_GOLD = palette.accent;
@@ -100,14 +107,12 @@ export default function TrainingHistoryScreen() {
 
   const overview = useMemo(
     () => ({
-      totalVolumeKg: history.reduce(
-        (sum, entry) => sum + (entry.totalVolumeKg ?? 0),
-        0,
-      ),
-      personalBests: history.reduce(
-        (sum, entry) => sum + (entry.personalBestCount ?? 0),
-        0,
-      ),
+      totalVolumeKg: history
+        .filter(hasPerformedWorkout)
+        .reduce((sum, entry) => sum + (entry.totalVolumeKg ?? 0), 0),
+      personalBests: history
+        .filter(hasPerformedWorkout)
+        .reduce((sum, entry) => sum + (entry.personalBestCount ?? 0), 0),
     }),
     [history],
   );
@@ -181,6 +186,7 @@ export default function TrainingHistoryScreen() {
                 colors={colors}
               />
             ) : null}
+            {history.length ? <MonthOverview history={history} /> : null}
             {history.length ? (
               <Text
                 style={{
@@ -245,8 +251,9 @@ export default function TrainingHistoryScreen() {
               }}
             >
               {t(
-                "Beende ein Training, um deine Sätze, Wiederholungen und Gewichte hier zu sehen.",
-                "Finish a workout to see your sets, repetitions and weights here.",
+                "Beende ein Training, um deine Kraft- und Cardio-Einheiten hier zu sehen.",
+                "Finish a workout to see your strength and cardio sessions here.",
+                "Ukończ trening, aby zobaczyć tutaj ćwiczenia siłowe i cardio.",
               )}
             </Text>
           </Animated.View>
@@ -259,16 +266,76 @@ export default function TrainingHistoryScreen() {
             unit={weightUnit}
             locale={locale}
             colors={colors}
-            onOpenExercise={(exerciseId, name) =>
+            onOpenExercise={(exerciseId, name, kind) =>
               router.push({
                 pathname: "/exercise-history",
-                params: { exerciseId, name },
+                params: {
+                  exerciseId,
+                  name,
+                  ...(kind === "cardio" ? { kind } : {}),
+                },
               } as unknown as Href)
             }
           />
         )}
       />
     </ScreenContainer>
+  );
+}
+
+function MonthOverview({ history }: { history: WorkoutHistoryEntry[] }) {
+  const { t } = useLanguage();
+  const colors = useColors("dark");
+  const month = monthlyProgress(history);
+  return (
+    <View
+      style={{
+        marginTop: 16,
+        padding: 16,
+        backgroundColor: ZAYMAX_DESIGN.colors.surface,
+        borderRadius: ZAYMAX_DESIGN.radius.card,
+        borderCurve: "continuous",
+        gap: 12,
+      }}
+    >
+      <Text
+        style={{ color: colors.foreground, fontSize: 19, fontWeight: "600" }}
+      >
+        {t("Dieser Monat", "This month", "Ten miesiąc")}
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        {[
+          {
+            label: t("Trainings", "Workouts", "Treningi"),
+            value: month.workouts,
+          },
+          { label: t("Sätze", "Sets", "Serie"), value: month.sets },
+          {
+            label: t("Trainingsminuten", "Workout minutes", "Minuty treningu"),
+            value: month.minutes,
+          },
+          {
+            label: t("Cardio-Minuten", "Cardio minutes", "Minuty cardio"),
+            value: month.cardioMinutes,
+          },
+        ].map((item) => (
+          <View key={item.label} style={{ flex: 1, minWidth: 120, gap: 4 }}>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>
+              {item.label}
+            </Text>
+            <Text
+              style={{
+                color: colors.foreground,
+                fontSize: 23,
+                fontWeight: "600",
+              }}
+            >
+              {item.value}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -285,9 +352,27 @@ function HistoryOverview({
   unit: WeightUnit;
   colors: any;
 }) {
-  const { locale, t } = useLanguage();
+  const { language, locale, t } = useLanguage();
   const { reduceMotion } = useGlassPreferences();
-  const recent = history.slice(0, 7).reverse();
+  const performed = history.filter(hasPerformedWorkout);
+  const hasCardio = performed.some((entry) =>
+    entry.exercises.some(
+      (exercise) =>
+        !exercise.skipped &&
+        exercise.kind === "cardio" &&
+        (exercise.cardio?.durationSeconds ?? 0) > 0,
+    ),
+  );
+  const hasStrength = performed.some(hasPerformedStrength);
+  const cardioDurationSeconds = history.reduce(
+    (sum, entry) => sum + (entry.cardioDurationSeconds ?? 0),
+    0,
+  );
+  const cardioDistanceKm = history.reduce(
+    (sum, entry) => sum + (entry.cardioDistanceKm ?? 0),
+    0,
+  );
+  const recent = performed.filter(hasPerformedStrength).slice(0, 7).reverse();
   const values = recent.map((entry) => entry.totalVolumeKg ?? 0);
   const max = Math.max(1, ...values);
   const width = 320;
@@ -326,72 +411,103 @@ function HistoryOverview({
       >
         <HistoryMetric
           label={t("Trainings", "Workouts")}
-          value={String(history.length)}
+          value={String(performed.length)}
           colors={colors}
         />
-        <HistoryMetric
-          label={t("Volumen", "Volume")}
-          value={formatHistoryVolume(
-            unit === "lbs" ? totalVolumeKg * 2.20462 : totalVolumeKg,
-            locale,
-          )}
-          suffix={unit}
-          colors={colors}
-        />
-        <HistoryMetric
-          label={t("Bestleistungen", "Personal bests")}
-          value={String(personalBests)}
-          colors={colors}
-          accent={personalBests > 0}
-        />
-      </View>
-      <View style={{ marginTop: 18, height: 92, overflow: "hidden" }}>
-        <Svg width="100%" height="92" viewBox={`0 0 ${width} 92`}>
-          {[24, 56].map((y) => (
-            <Line
-              key={y}
-              x1="0"
-              x2={width}
-              y1={y}
-              y2={y}
-              stroke={colors.border}
-              strokeWidth="1"
+        {!hasCardio || hasStrength ? (
+          <>
+            <HistoryMetric
+              label={t("Volumen", "Volume")}
+              value={formatHistoryVolume(
+                unit === "lbs" ? totalVolumeKg * 2.20462 : totalVolumeKg,
+                locale,
+              )}
+              suffix={unit}
+              colors={colors}
             />
-          ))}
-          {values.length > 1 ? (
-            <Polyline
-              points={points}
-              fill="none"
-              stroke={colors.foreground}
-              strokeWidth="2"
-              strokeOpacity={0.4}
-              strokeLinejoin="round"
-              strokeLinecap="round"
+            <HistoryMetric
+              label={t("Bestleistungen", "Personal bests")}
+              value={String(personalBests)}
+              colors={colors}
+              accent={personalBests > 0}
             />
-          ) : null}
-          {values.map((value, index) => {
-            const latest = index === values.length - 1;
-            return (
-              <Circle
-                key={`${value}-${index}`}
-                cx={horizontalPadding + index * step}
-                cy={pointY(value)}
-                r={latest ? 4.5 : 3}
-                fill={latest ? colors.foreground : colors.muted}
-                fillOpacity={latest ? 1 : 0.55}
-              />
-            );
-          })}
-        </Svg>
+          </>
+        ) : null}
+        {cardioDurationSeconds > 0 ? (
+          <HistoryMetric
+            label={t("Cardio-Zeit", "Cardio time", "Czas cardio")}
+            value={formatWorkoutDuration(cardioDurationSeconds, language)}
+            colors={colors}
+          />
+        ) : null}
+        {cardioDistanceKm > 0 ? (
+          <HistoryMetric
+            label={t("Cardio-Distanz", "Cardio distance", "Dystans cardio")}
+            value={new Intl.NumberFormat(locale, {
+              maximumFractionDigits: 2,
+            }).format(cardioDistanceKm)}
+            suffix="km"
+            colors={colors}
+          />
+        ) : null}
       </View>
-      <Text
-        style={{ ...typography.caption, color: colors.muted, marginTop: 8 }}
-      >
-        {t(
-          "Volumen der letzten sieben Trainings",
-          "Volume across your last seven workouts",
-        )}
-      </Text>
+      {hasStrength ? (
+        <>
+          <View style={{ marginTop: 18, height: 92, overflow: "hidden" }}>
+            <Svg width="100%" height="92" viewBox={`0 0 ${width} 92`}>
+              {[24, 56].map((y) => (
+                <Line
+                  key={y}
+                  x1="0"
+                  x2={width}
+                  y1={y}
+                  y2={y}
+                  stroke={colors.border}
+                  strokeWidth="1"
+                />
+              ))}
+              {values.length > 1 ? (
+                <Polyline
+                  points={points}
+                  fill="none"
+                  stroke={colors.foreground}
+                  strokeWidth="2"
+                  strokeOpacity={0.4}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ) : null}
+              {values.map((value, index) => {
+                const latest = index === values.length - 1;
+                return (
+                  <Circle
+                    key={`${value}-${index}`}
+                    cx={horizontalPadding + index * step}
+                    cy={pointY(value)}
+                    r={latest ? 4.5 : 3}
+                    fill={latest ? colors.foreground : colors.muted}
+                    fillOpacity={latest ? 1 : 0.55}
+                  />
+                );
+              })}
+            </Svg>
+          </View>
+          <Text
+            style={{ ...typography.caption, color: colors.muted, marginTop: 8 }}
+          >
+            {hasCardio
+              ? t(
+                  "Volumen der letzten sieben Krafttrainings",
+                  "Volume across your last seven strength workouts",
+                  "Objętość ostatnich siedmiu treningów siłowych",
+                )
+              : t(
+                  "Volumen der letzten sieben Trainings",
+                  "Volume across your last seven workouts",
+                )}
+          </Text>
+        </>
+      ) : null}
     </Animated.View>
   );
 }
@@ -467,13 +583,27 @@ function HistoryCard({
   unit: WeightUnit;
   locale: string;
   colors: any;
-  onOpenExercise: (exerciseId: string, name: string) => void;
+  onOpenExercise: (
+    exerciseId: string,
+    name: string,
+    kind?: "strength" | "cardio",
+  ) => void;
 }) {
   const { language, t } = useLanguage();
   const { reduceMotion } = useGlassPreferences();
   const totalSets = entry.exercises.reduce(
-    (sum, exercise) => sum + exercise.sets.length,
+    (sum, exercise) =>
+      sum +
+      (exercise.kind === "cardio" || exercise.skipped
+        ? 0
+        : exercise.sets.length),
     0,
+  );
+  const hasCardio = entry.exercises.some(
+    (exercise) => exercise.kind === "cardio",
+  );
+  const hasStrength = entry.exercises.some(
+    (exercise) => exercise.kind !== "cardio",
   );
   return (
     <Animated.View
@@ -540,12 +670,15 @@ function HistoryCard({
             paddingTop: 3,
           }}
         >
-          {totalSets} {totalSets === 1 ? t("Satz", "set") : t("Sätze", "sets")}
+          {hasCardio && !hasStrength
+            ? "Cardio"
+            : `${totalSets} ${totalSets === 1 ? t("Satz", "set", "seria") : t("Sätze", "sets", "serie")}`}
         </Text>
       </View>
       {entry.durationSeconds ||
       entry.totalVolumeKg ||
       entry.improvementCount ||
+      entry.cardioDurationSeconds ||
       entry.personalBestCount ? (
         <View
           testID="history-session-details"
@@ -558,7 +691,11 @@ function HistoryCard({
           }}
         >
           <HistoryDetail
-            label={t("Dauer", "Duration", "Czas")}
+            label={
+              hasCardio
+                ? t("Trainingsdauer", "Workout duration", "Czas treningu")
+                : t("Dauer", "Duration", "Czas")
+            }
             value={
               entry.durationSeconds
                 ? formatWorkoutDuration(entry.durationSeconds, language)
@@ -566,26 +703,47 @@ function HistoryCard({
             }
             colors={colors}
           />
-          <HistoryDetail
-            label={t("Volumen", "Volume", "Objętość")}
-            value={
-              entry.totalVolumeKg
-                ? displayWeight(entry.totalVolumeKg, unit)
-                : `0 ${unit}`
-            }
-            colors={colors}
-          />
-          <HistoryDetail
-            label={t("gesteigert", "improved", "poprawiono")}
-            value={String(entry.improvementCount ?? 0)}
-            colors={colors}
-          />
-          <HistoryDetail
-            label="PR"
-            value={String(entry.personalBestCount ?? 0)}
-            colors={colors}
-            accent={!!entry.personalBestCount}
-          />
+          {hasCardio && entry.cardioDurationSeconds ? (
+            <HistoryDetail
+              label={t("Cardio", "Cardio", "Cardio")}
+              value={formatCardioValues(
+                {
+                  durationSeconds: entry.cardioDurationSeconds,
+                  distanceKm: entry.cardioDistanceKm,
+                },
+                locale,
+              )}
+              colors={colors}
+            />
+          ) : null}
+          {!hasCardio || hasStrength ? (
+            <>
+              <HistoryDetail
+                label={t("Volumen", "Volume", "Objętość")}
+                value={
+                  entry.totalVolumeKg
+                    ? displayWeight(
+                        entry.totalVolumeKg,
+                        unit,
+                        usesDecimalComma(language),
+                      )
+                    : `0 ${unit}`
+                }
+                colors={colors}
+              />
+              <HistoryDetail
+                label={t("gesteigert", "improved", "poprawiono")}
+                value={String(entry.improvementCount ?? 0)}
+                colors={colors}
+              />
+              <HistoryDetail
+                label="PR"
+                value={String(entry.personalBestCount ?? 0)}
+                colors={colors}
+                accent={!!entry.personalBestCount}
+              />
+            </>
+          ) : null}
         </View>
       ) : null}
 
@@ -625,7 +783,11 @@ function HistoryCard({
                   colors={colors}
                   onOpen={() => {
                     hapticTap();
-                    onOpenExercise(exercise.exerciseId, exercise.name);
+                    onOpenExercise(
+                      exercise.exerciseId,
+                      exercise.name,
+                      exercise.kind,
+                    );
                   }}
                 />
               )}
@@ -642,8 +804,9 @@ function HistoryCard({
             }}
           >
             {t(
-              "Bei diesem Training wurde kein Satz abgehakt.",
-              "No set was completed in this workout.",
+              "Bei diesem Training wurde keine Übung abgeschlossen.",
+              "No exercise was completed in this workout.",
+              "W tym treningu nie ukończono żadnego ćwiczenia.",
             )}
           </Text>
         )}
@@ -667,7 +830,8 @@ function ExerciseRow({
   colors: any;
   onOpen: () => void;
 }) {
-  const { t } = useLanguage();
+  const { language, locale, t } = useLanguage();
+  const decimalComma = usesDecimalComma(language);
   // Progress up to (and including) this session, so an older card shows the
   // curve as it looked on that day. Pure computation, no hooks: rows mount
   // and unmount with the virtualized list.
@@ -675,7 +839,7 @@ function ExerciseRow({
     untilEntryId: entry.id,
     limit: SPARKLINE_SESSIONS,
   }).map((point) => point.weightKg);
-  const trend = exerciseTrendLabel(weights, unit, t);
+  const trend = exerciseTrendLabel(weights, unit, t, decimalComma);
   return (
     <View>
       <Pressable
@@ -708,12 +872,16 @@ function ExerciseRow({
             {exercise.name}
           </Text>
           <Text style={{ ...typography.caption, color: colors.muted }}>
-            {trend ??
-              t(
-                "Übungsfortschritt ansehen",
-                "View exercise progress",
-                "Zobacz postęp ćwiczenia",
-              )}
+            {exercise.kind === "cardio"
+              ? exercise.cardio
+                ? formatCardioValues(exercise.cardio, locale)
+                : "Cardio"
+              : (trend ??
+                t(
+                  "Übungsfortschritt ansehen",
+                  "View exercise progress",
+                  "Zobacz postęp ćwiczenia",
+                ))}
           </Text>
         </View>
         {trend ? (
@@ -726,7 +894,7 @@ function ExerciseRow({
         <IconSymbol name="chevron.right" size={17} color={colors.muted} />
       </Pressable>
       <View style={{ gap: 2 }}>
-        {exercise.sets.map((set) => (
+        {(exercise.kind === "cardio" ? [] : exercise.sets).map((set) => (
           <View
             key={`${exercise.exerciseId}-${set.setNumber}`}
             style={{
@@ -757,7 +925,7 @@ function ExerciseRow({
               >
                 {set.reps} {t("Wdh.", "reps")} ·{" "}
                 {set.weightKg
-                  ? displayWeight(set.weightKg, unit)
+                  ? displayWeight(set.weightKg, unit, decimalComma)
                   : t("ohne Gewicht", "no weight")}
               </Text>
               {set.repsGain ||
@@ -785,7 +953,7 @@ function ExerciseRow({
                   {set.weightGainKg ? (
                     <HistoryProgressMark
                       icon="dumbbell.fill"
-                      value={`+${displayWeight(set.weightGainKg, unit)}`}
+                      value={`+${displayWeight(set.weightGainKg, unit, decimalComma)}`}
                     />
                   ) : null}
                   {set.repsPersonalBest || set.weightPersonalBest ? (

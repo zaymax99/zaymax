@@ -20,8 +20,6 @@ import {
 } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import Animated, {
-  FadeInDown,
-  Layout,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -35,6 +33,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassMaterial } from "@/components/glass-material";
 import { Alert } from "@/lib/app-alert";
 import { GlassButton } from "@/components/glass-button";
+import { ActiveCardio } from "@/components/active-cardio";
+import {
+  createActiveCardioValue,
+  elapsedCardioSeconds,
+  finishCardio,
+  isCardioExercise,
+  isPerformedCardio,
+  pauseCardio,
+  startCardio,
+  validCardioValues,
+} from "@/lib/cardio";
 import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
 import { ScrollEdgeFade } from "@/components/scroll-edge-fade";
 import { MotionPressable } from "@/components/motion-pressable";
@@ -61,15 +70,20 @@ import {
   useCountUp,
   WorkoutFinishMark,
 } from "@/components/workout-finish-mark";
+import { findWeightRecords, type WeightRecord } from "@/lib/personal-records";
 import {
-  findWeightRecords,
-  type WeightRecord,
-} from "@/lib/personal-records";
+  normalizeProgression,
+  progressStrength,
+  progressCardio,
+} from "@/lib/smart-progression";
+import { ExerciseGuide } from "@/components/exercise-guide";
 import {
-  formatSuggestedWeight,
-  suggestNextWeight,
-  suggestionChangesSets,
-} from "@/lib/weight-suggestion";
+  canSubstitute,
+  substituteExercise,
+  withSubstitutions,
+} from "@/lib/workout-substitution";
+import type { CatalogExercise, CoachPreferences } from "@/lib/training-coach";
+import { loadProfile } from "@/lib/profile";
 import { normalizeFeedbackSettings } from "@/lib/feedback-settings";
 import { playAppSound } from "@/lib/app-sounds";
 import { feedbackForCompletedSet } from "@/lib/workout-feedback";
@@ -101,12 +115,14 @@ import {
   weightGainInKg,
   WorkoutDataChangedError,
   type ActiveSession,
+  type CardioValues,
   type ActiveSetValue,
   type SetGains,
   type WeightUnit,
   type Workout,
   type WorkoutEffort,
   type WorkoutHistoryEntry,
+  type WorkoutHistoryExercise,
 } from "@/lib/workouts";
 import { useColors } from "@/hooks/use-colors";
 import { useWorkoutInputEditing } from "@/hooks/use-workout-input-editing";
@@ -126,6 +142,7 @@ import {
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import {
   findLastPerformedSet,
+  findLastPerformedCardio,
   formatHistoryVolume,
 } from "@/lib/workout-history";
 import {
@@ -182,6 +199,9 @@ type Improvement = SetGains & {
   sequence: number;
 };
 type CompletionSummary = {
+  completedCardioCount?: number;
+  cardioDurationSeconds?: number;
+  cardioDistanceKm?: number;
   workoutTitle: string;
   exerciseCount: number;
   skippedExerciseCount: number;
@@ -195,9 +215,14 @@ type CompletionSummary = {
   personalRecords?: WeightRecord[];
 };
 
-function displayWeightGain(weightGainKg: number, unit: WeightUnit) {
+function displayWeightGain(
+  weightGainKg: number,
+  unit: WeightUnit,
+  decimalComma = false,
+) {
   const value = unit === "lbs" ? weightGainKg * 2.20462 : weightGainKg;
-  return Number(value.toFixed(2));
+  const text = String(Number(value.toFixed(2)));
+  return decimalComma ? text.replace(".", ",") : text;
 }
 
 function restSecondsRemaining(
@@ -219,7 +244,7 @@ type FocusTarget = { exerciseId: string; setIndex: number };
  * caller can advance before React applies the pending session update.
  */
 function findOpenSet(
-  exercises: readonly { id: string }[],
+  exercises: readonly { id: string; kind?: string }[],
   current: ActiveSession,
   from?: FocusTarget | null,
   assumeChecked?: FocusTarget | null,
@@ -238,6 +263,14 @@ function findOpenSet(
   for (let step = 0; step <= exercises.length; step++) {
     const exercise = exercises[(start + step) % exercises.length];
     if (current.skippedExercises[exercise.id]) continue;
+    if (isCardioExercise(exercise)) {
+      if (
+        !current.cardioValues?.[exercise.id]?.completed &&
+        assumeChecked?.exerciseId !== exercise.id
+      )
+        return { exerciseId: exercise.id, setIndex: 0 };
+      continue;
+    }
     const count = current.setValues[exercise.id]?.length ?? 0;
     // First pass over the starting exercise begins after `from`; the final
     // wrap-around pass revisits its earlier sets.
@@ -266,11 +299,9 @@ export default function ActiveWorkoutScreen() {
   const feedbackSettingsRef = useRef(feedbackSettings);
   const rewardedSets = useRef(new Set<string>());
   const previousSetCounts = useRef<Record<string, number>>({});
-  // Last real performance per exercise, for the progressive-overload hint.
-  const lastPerformanceSets = useRef<
-    Record<string, WorkoutHistoryEntry["exercises"][number]["sets"]>
-  >({});
-  const appliedSuggestions = useRef(new Set<string>());
+  const lastCardio = useRef<Record<string, CardioValues | undefined>>({});
+  const coachPreferences = useRef<CoachPreferences | undefined>(undefined);
+  const substitutionHistory = useRef<WorkoutHistoryEntry[]>([]);
   // Keep scroll geometry stable. While typing this also clears the dismiss button.
   const restDockClearance = feedbackSettings.restTimerEnabled
     ? restDockHeight + restDockBottom + 16
@@ -304,6 +335,7 @@ export default function ActiveWorkoutScreen() {
     useState<CompletionSummary | null>(null);
   const [improvement, setImprovement] = useState<Improvement | null>(null);
   const [focus, setFocus] = useState<FocusTarget | null>(null);
+  const [clockNow, setClockNow] = useState(Date.now);
   // Which way the focus content slides in: forward (next set/exercise) or back.
   const slideDirection = useRef<1 | -1>(1);
   const lastFocusPosition = useRef<number | null>(null);
@@ -360,6 +392,7 @@ export default function ActiveWorkoutScreen() {
             ]),
           );
         if (!mounted) return;
+        substitutionHistory.current = history;
         if (existing?.workoutId && existing.workoutId !== id) {
           const existingWorkout = allWorkouts.find(
             (item) => item.id === existing.workoutId,
@@ -374,12 +407,21 @@ export default function ActiveWorkoutScreen() {
             return;
           }
         }
-        const found = allWorkouts.find((item) => item.id === id);
+        const storedWorkout = allWorkouts.find((item) => item.id === id);
+        const found = storedWorkout
+          ? withSubstitutions(storedWorkout, existing)
+          : undefined;
         if (!found) {
           if (mounted) setLoadIssue("missing");
           return;
         }
+        coachPreferences.current = found.coachProgram
+          ? (await loadProfile().catch(() => undefined))?.coach
+          : undefined;
+        if (!mounted || expectedGeneration !== getWorkoutDataGeneration())
+          return;
         const canResume = existing?.workoutId === id;
+        const progression = normalizeProgression(settings.smartProgression);
         const openedAt = new Date().toISOString();
         const initial: ActiveSession = {
           workoutId: id!,
@@ -395,17 +437,60 @@ export default function ActiveWorkoutScreen() {
           completedSets: {},
           setValues: {},
           baselineSetValues: {},
+          cardioValues: {},
+          substitutions: canResume ? existing.substitutions : undefined,
+          progressionSets: canResume ? existing.progressionSets : undefined,
+          progressionCardio: canResume ? existing.progressionCardio : undefined,
           restSeconds: settings.restSeconds || DEFAULT_REST,
           restRemaining: canResume ? (existing.restRemaining ?? 0) : 0,
           restEndsAt: canResume ? existing.restEndsAt : undefined,
         };
 
         found.exercises.forEach((exercise) => {
+          if (isCardioExercise(exercise)) {
+            if (!canResume) {
+              const goal = progressCardio(
+                progression,
+                history,
+                found.id,
+                exercise,
+              );
+              if (goal) (initial.progressionCardio ??= {})[exercise.id] = goal;
+            }
+            initial.cardioValues![exercise.id] =
+              canResume && existing.cardioValues?.[exercise.id]
+                ? { ...existing.cardioValues[exercise.id] }
+                : createActiveCardioValue(exercise);
+            lastCardio.current[exercise.id] = findLastPerformedCardio(
+              history,
+              found.id,
+              exercise,
+            );
+            initial.setValues[exercise.id] = [];
+            initial.baselineSetValues[exercise.id] = [];
+            initial.completedSets[exercise.id] = [];
+            return;
+          }
           const templateValues = setValuesForExercise(exercise);
           const resumedValues = canResume
             ? existing.setValues?.[exercise.id]
             : undefined;
-          const values = restoreExerciseSetValues(exercise, resumedValues);
+          const next = canResume
+            ? undefined
+            : progressStrength(
+                progression,
+                history,
+                found.id,
+                exercise,
+                templateValues,
+                settings.weightUnit,
+              );
+          const values =
+            next ?? restoreExerciseSetValues(exercise, resumedValues);
+          if (next)
+            (initial.progressionSets ??= {})[exercise.id] = next.map(
+              (value) => ({ ...value }),
+            );
           const resumedBaseline = canResume
             ? existing.baselineSetValues?.[exercise.id]
             : undefined;
@@ -467,8 +552,6 @@ export default function ActiveWorkoutScreen() {
           ),
         );
         previousSetCounts.current = {};
-        lastPerformanceSets.current = {};
-        appliedSuggestions.current = new Set();
         for (const exercise of found.exercises) {
           const previous = history
             .filter((entry) => entry.workoutId === found.id)
@@ -489,7 +572,6 @@ export default function ActiveWorkoutScreen() {
             previousSetCounts.current[exercise.id] = previous.sets.filter(
               (set) => set.reps > 0,
             ).length;
-            lastPerformanceSets.current[exercise.id] = previous.sets;
           }
         }
         sessionRef.current = initial;
@@ -587,6 +669,7 @@ export default function ActiveWorkoutScreen() {
 
   useEffect(() => {
     const updateClock = () => {
+      setClockNow(Date.now());
       const current = sessionRef.current;
       if (!current) return;
       const elapsed = calculateRunningWorkoutSeconds(
@@ -707,7 +790,13 @@ export default function ActiveWorkoutScreen() {
                 ? sum
                 : sum + sets.filter(Boolean).length,
             0,
-          )
+          ) +
+          Object.entries(session.cardioValues ?? {}).filter(
+            ([exerciseId, value]) =>
+              !session.skippedExercises[exerciseId] &&
+              value.completed &&
+              isPerformedCardio(value),
+          ).length
         : 0,
     [session],
   );
@@ -718,28 +807,44 @@ export default function ActiveWorkoutScreen() {
             (sum, [exerciseId, values]) =>
               session.skippedExercises[exerciseId] ? sum : sum + values.length,
             0,
-          )
+          ) +
+          Object.keys(session.cardioValues ?? {}).filter(
+            (exerciseId) => !session.skippedExercises[exerciseId],
+          ).length
         : 0,
     [session],
   );
   const progress =
     totalSets === 0 ? 100 : Math.min(100, (completedCount / totalSets) * 100);
+  const hasCardio = Boolean(workout?.exercises.some(isCardioExercise));
   const timerText = `${String(Math.floor(restDisplayRemaining / 60)).padStart(2, "0")}:${String(restDisplayRemaining % 60).padStart(2, "0")}`;
 
   // The set shown in focus. An explicit choice wins while it stays valid;
-  // otherwise the first open set (or the first exercise) is shown.
+  // otherwise resume running cardio before showing the first open set.
   const focused = useMemo<FocusTarget | null>(() => {
     if (!workout || !session) return null;
     const exercise = focus
       ? workout.exercises.find((item) => item.id === focus.exerciseId)
       : undefined;
     if (focus && exercise) {
+      if (isCardioExercise(exercise))
+        return { exerciseId: exercise.id, setIndex: 0 };
       const count = session.setValues[exercise.id]?.length ?? 0;
       return {
         exerciseId: exercise.id,
         setIndex: Math.max(0, Math.min(focus.setIndex, count - 1)),
       };
     }
+    const runningCardio = workout.exercises.find((item) => {
+      const value = session.cardioValues?.[item.id];
+      return (
+        isCardioExercise(item) &&
+        !session.skippedExercises[item.id] &&
+        !value?.completed &&
+        Boolean(value?.startedAt)
+      );
+    });
+    if (runningCardio) return { exerciseId: runningCardio.id, setIndex: 0 };
     return (
       findOpenSet(workout.exercises, session) ??
       (workout.exercises[0]
@@ -759,6 +864,9 @@ export default function ActiveWorkoutScreen() {
     if (!exercise) return null;
     return {
       exerciseName: exercise.name,
+      exerciseKind: isCardioExercise(exercise)
+        ? ("cardio" as const)
+        : ("strength" as const),
       setNumber: focused.setIndex + 1,
       setCount: Math.max(1, session.setValues[exercise.id]?.length ?? 1),
       exerciseNumber: index + 1,
@@ -818,6 +926,15 @@ export default function ActiveWorkoutScreen() {
     const current = sessionRef.current;
     const exercise = workout?.exercises[index];
     if (!exercise || !current) return;
+    updateSession((value) => ({
+      ...value,
+      cardioValues: Object.fromEntries(
+        Object.entries(value.cardioValues ?? {}).map(([key, cardio]) => [
+          key,
+          key === exercise.id ? cardio : pauseCardio(cardio),
+        ]),
+      ),
+    }));
     const count = current.setValues[exercise.id]?.length ?? 0;
     const checks = current.completedSets[exercise.id] ?? [];
     const open = Array.from({ length: count }, (_, i) => i).find(
@@ -838,7 +955,9 @@ export default function ActiveWorkoutScreen() {
       setFocus(focused);
       return;
     }
-    setFocus(findOpenSet(workout.exercises, current, focused, focused) ?? focused);
+    setFocus(
+      findOpenSet(workout.exercises, current, focused, focused) ?? focused,
+    );
   }
 
   useEffect(() => {
@@ -861,6 +980,89 @@ export default function ActiveWorkoutScreen() {
         setValues: { ...current.setValues, [exerciseId]: values },
       };
     });
+  }
+
+  function changeCardio(exerciseId: string, patch: Partial<CardioValues>) {
+    updateSession((current) => {
+      const value = current.cardioValues?.[exerciseId];
+      if (!value || current.skippedExercises[exerciseId]) return current;
+      const next = { ...value, ...patch };
+      if (!validCardioValues(next) || !isPerformedCardio(next))
+        next.completed = false;
+      return {
+        ...current,
+        cardioValues: { ...current.cardioValues, [exerciseId]: next },
+      };
+    });
+  }
+
+  function toggleCardio(exerciseId: string) {
+    const value = sessionRef.current?.cardioValues?.[exerciseId];
+    if (
+      !value ||
+      (!value.startedAt && !validCardioValues(value)) ||
+      sessionRef.current?.skippedExercises[exerciseId] ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
+    const now = Date.now();
+    updateSession((current) => ({
+      ...current,
+      restEndsAt: undefined,
+      restRemaining: 0,
+      cardioValues: Object.fromEntries(
+        Object.entries(current.cardioValues ?? {}).map(([key, cardio]) => [
+          key,
+          key === exerciseId && !cardio.startedAt
+            ? startCardio(cardio, now)
+            : pauseCardio(cardio, now),
+        ]),
+      ),
+    }));
+    setTimerRunning(false);
+    setRestDisplayRemaining(0);
+    void cancelRestTimerNotification();
+    hapticSelection();
+  }
+
+  function completeCardio(exerciseId: string) {
+    const value = sessionRef.current?.cardioValues?.[exerciseId];
+    if (
+      !value ||
+      !validCardioValues(value) ||
+      elapsedCardioSeconds(value) <= 0 ||
+      !workout ||
+      sessionRef.current?.skippedExercises[exerciseId] ||
+      value.completed ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
+    updateSession((current) => ({
+      ...current,
+      restEndsAt: undefined,
+      restRemaining: 0,
+      cardioValues: {
+        ...current.cardioValues,
+        [exerciseId]: finishCardio(current.cardioValues![exerciseId]),
+      },
+    }));
+    setTimerRunning(false);
+    setRestDisplayRemaining(0);
+    void cancelRestTimerNotification();
+    hapticSuccess();
+    const key = `${exerciseId}:cardio`;
+    if (!rewardedSets.current.has(key)) {
+      rewardedSets.current.add(key);
+      void playAppSound("setComplete", feedbackSettingsRef.current);
+    }
+    setFocus(
+      findOpenSet(workout.exercises, sessionRef.current!, {
+        exerciseId,
+        setIndex: 0,
+      }) ?? { exerciseId, setIndex: 0 },
+    );
   }
 
   function announceImprovement(
@@ -955,26 +1157,37 @@ export default function ActiveWorkoutScreen() {
     );
   }
 
-  /** Puts the suggested weight on every still-open set of the exercise. */
-  function applyWeightSuggestion(exerciseId: string, weightKg: number) {
+  function chooseAlternative(exerciseId: string, alternative: CatalogExercise) {
     const current = sessionRef.current;
-    if (!current || current.skippedExercises[exerciseId]) return;
-    const safeWeightKg = Math.max(0, Math.min(5000, weightKg));
-    if (!(safeWeightKg > 0)) return;
-    updateSession((latest) => {
-      const values = latest.setValues[exerciseId] ?? [];
-      const checks = latest.completedSets[exerciseId] ?? [];
-      return {
-        ...latest,
-        setValues: {
-          ...latest.setValues,
-          [exerciseId]: values.map((value, setIndex) =>
-            checks[setIndex] ? value : { ...value, weightKg: safeWeightKg },
-          ),
-        },
-      };
-    });
-    appliedSuggestions.current.add(exerciseId);
+    if (
+      !workout ||
+      !current ||
+      finishingRef.current ||
+      abortingRef.current ||
+      dataGeneration.current !== getWorkoutDataGeneration()
+    )
+      return;
+    const next = substituteExercise(
+      workout,
+      current,
+      exerciseId,
+      alternative,
+      language,
+      substitutionHistory.current,
+    );
+    if (!next) return;
+    const replacement = next.workout.exercises.find(
+      (exercise) => exercise.id === next.exerciseId,
+    );
+    if (replacement && isCardioExercise(replacement))
+      lastCardio.current[replacement.id] = findLastPerformedCardio(
+        substitutionHistory.current,
+        workout.id,
+        replacement,
+      );
+    updateSession(() => next.session);
+    setWorkout(next.workout);
+    setFocus({ exerciseId: next.exerciseId, setIndex: 0 });
     hapticSelection();
   }
 
@@ -1039,6 +1252,17 @@ export default function ActiveWorkoutScreen() {
           ...current.skippedExercises,
           [exerciseId]: skipped,
         },
+        cardioValues: current.cardioValues?.[exerciseId]
+          ? {
+              ...current.cardioValues,
+              [exerciseId]: {
+                ...pauseCardio(current.cardioValues[exerciseId]),
+                completed: skipped
+                  ? false
+                  : current.cardioValues[exerciseId].completed,
+              },
+            }
+          : current.cardioValues,
       };
     });
     hapticSelection();
@@ -1162,13 +1386,6 @@ export default function ActiveWorkoutScreen() {
     hapticTap();
   }
 
-  function startRest() {
-    const currentSession = sessionRef.current;
-    if (!currentSession) return;
-    hapticTap();
-    runRest(currentSession.restSeconds);
-  }
-
   function pauseRest() {
     const currentSession = sessionRef.current;
     if (
@@ -1224,6 +1441,15 @@ export default function ActiveWorkoutScreen() {
     if (!sessionRef.current || finishingRef.current || abortingRef.current)
       return;
     const requestedAt = Date.now();
+    updateSession((current) => ({
+      ...current,
+      cardioValues: Object.fromEntries(
+        Object.entries(current.cardioValues ?? {}).map(([key, value]) => [
+          key,
+          pauseCardio(value, requestedAt),
+        ]),
+      ),
+    }));
     finishRequestedAtRef.current = requestedAt;
     const current = sessionRef.current;
     if (current) {
@@ -1342,24 +1568,35 @@ export default function ActiveWorkoutScreen() {
     hapticAction();
     // Native set/skip taps can precede React's next render. The confirmation
     // must describe the same current snapshot that completion will save.
-    const missing = Object.entries(current.setValues).reduce(
-      (sum, [exerciseId, values]) =>
-        current.skippedExercises[exerciseId]
-          ? sum
-          : sum +
-            values.filter(
-              (_, index) => !current.completedSets[exerciseId]?.[index],
-            ).length,
-      0,
-    );
+    const missingCardio = Object.entries(current.cardioValues ?? {}).filter(
+      ([key, value]) => !current.skippedExercises[key] && !value.completed,
+    ).length;
+    const missing =
+      missingCardio +
+      Object.entries(current.setValues).reduce(
+        (sum, [exerciseId, values]) =>
+          current.skippedExercises[exerciseId]
+            ? sum
+            : sum +
+              values.filter(
+                (_, index) => !current.completedSets[exerciseId]?.[index],
+              ).length,
+        0,
+      );
     if (missing > 0) {
       Alert.alert(
         t("Workout noch nicht fertig", "Workout is not finished yet"),
-        t(
-          `Hake noch ${missing} ${missing === 1 ? "Satz" : "Sätze"} ab oder beende das Workout trotzdem.`,
-          `Complete ${missing} more ${missing === 1 ? "set" : "sets"}, or finish the workout anyway.`,
-          `Oznacz jeszcze ${missing} ${missing === 1 ? "serię" : "serie"} lub zakończ trening mimo to.`,
-        ),
+        hasCardio
+          ? t(
+              "Es sind noch Abschnitte offen. Nur abgeschlossene Sätze und Cardio-Einheiten werden gespeichert. Trotzdem beenden?",
+              "Some sections are unfinished. Only completed sets and cardio sessions will be saved. Finish anyway?",
+              "Niektóre części nie są ukończone. Zapisane zostaną tylko ukończone serie i cardio. Zakończyć mimo to?",
+            )
+          : t(
+              `Hake noch ${missing} ${missing === 1 ? "Satz" : "Sätze"} ab oder beende das Workout trotzdem.`,
+              `Complete ${missing} more ${missing === 1 ? "set" : "sets"}, or finish the workout anyway.`,
+              `Oznacz jeszcze ${missing} ${missing === 1 ? "serię" : "serie"} lub zakończ trening mimo to.`,
+            ),
         [
           { text: t("Weiter trainieren", "Keep training"), style: "cancel" },
           {
@@ -1416,8 +1653,35 @@ export default function ActiveWorkoutScreen() {
         loadWorkoutHistory(),
       ]);
       const historyExercises = workout.exercises
-        .map((exercise) => {
+        .map<WorkoutHistoryExercise>((exercise) => {
           const skipped = Boolean(activeSession.skippedExercises[exercise.id]);
+          if (isCardioExercise(exercise)) {
+            const value = activeSession.cardioValues?.[exercise.id];
+            return {
+              exerciseId: exercise.id,
+              name: exercise.name,
+              kind: "cardio",
+              ...(activeSession.progressionCardio?.[exercise.id]
+                ? {
+                    progressionCardio:
+                      activeSession.progressionCardio[exercise.id],
+                  }
+                : {}),
+              skipped: skipped || undefined,
+              sets: [],
+              cardio:
+                !skipped &&
+                value?.completed &&
+                validCardioValues(value) &&
+                isPerformedCardio(value)
+                  ? {
+                      durationSeconds: value.durationSeconds,
+                      distanceKm: value.distanceKm,
+                      inclinePercent: value.inclinePercent,
+                    }
+                  : undefined,
+            };
+          }
           if (skipped) {
             return {
               exerciseId: exercise.id,
@@ -1472,6 +1736,9 @@ export default function ActiveWorkoutScreen() {
             exerciseId: exercise.id,
             name: exercise.name,
             skipped: undefined,
+            ...(activeSession.progressionSets?.[exercise.id]
+              ? { progressionSets: activeSession.progressionSets[exercise.id] }
+              : {}),
             sets: values.flatMap((value, setIndex) => {
               if (!activeSession.completedSets[exercise.id]?.[setIndex])
                 return [];
@@ -1500,7 +1767,31 @@ export default function ActiveWorkoutScreen() {
             }),
           };
         })
-        .filter((exercise) => exercise.skipped || exercise.sets.length > 0);
+        .filter(
+          (exercise) =>
+            exercise.skipped ||
+            exercise.sets.length > 0 ||
+            isPerformedCardio(exercise.cardio),
+        );
+      const completedCardio = historyExercises.filter(
+        (exercise) =>
+          !exercise.skipped &&
+          isCardioExercise(exercise) &&
+          isPerformedCardio(exercise.cardio),
+      );
+      const completedCardioCount = completedCardio.length;
+      const cardioDurationSeconds = completedCardio.reduce(
+        (sum, exercise) => sum + exercise.cardio!.durationSeconds,
+        0,
+      );
+      const cardioDistanceKm = completedCardio.some(
+        (exercise) => exercise.cardio!.distanceKm !== undefined,
+      )
+        ? completedCardio.reduce(
+            (sum, exercise) => sum + (exercise.cardio!.distanceKm ?? 0),
+            0,
+          )
+        : undefined;
       const completedHistorySets = historyExercises.flatMap(
         (exercise) => exercise.sets,
       );
@@ -1531,6 +1822,9 @@ export default function ActiveWorkoutScreen() {
         durationSeconds,
         totalVolumeKg,
         completedSetCount: completedHistorySets.length,
+        completedCardioCount,
+        cardioDurationSeconds,
+        cardioDistanceKm,
         improvementCount,
         personalBestCount,
         effort,
@@ -1538,11 +1832,16 @@ export default function ActiveWorkoutScreen() {
       };
       const updatedWorkouts = all.map((item) => {
         if (item.id !== workout.id) return item;
+        // An explicitly ended but empty attempt remains in history, without
+        // marking its template complete or altering the next session's targets.
+        if (completedCardioCount === 0 && completedHistorySets.length === 0)
+          return item;
         return {
           ...item,
           completedAt,
           updatedAt: completedAt,
           exercises: item.exercises.map((exercise) => {
+            if (isCardioExercise(exercise)) return exercise;
             if (activeSession.skippedExercises[exercise.id]) return exercise;
             const values =
               activeSession.setValues[exercise.id] ??
@@ -1582,13 +1881,18 @@ export default function ActiveWorkoutScreen() {
       setCompletionSummary({
         workoutTitle: workout.title,
         exerciseCount: historyExercises.filter(
-          (exercise) => !exercise.skipped && exercise.sets.length > 0,
+          (exercise) =>
+            !exercise.skipped &&
+            (exercise.sets.length > 0 || isPerformedCardio(exercise.cardio)),
         ).length,
         skippedExerciseCount: historyExercises.filter(
           (exercise) => exercise.skipped,
         ).length,
         durationSeconds,
         completedSets: completedHistorySets.length,
+        completedCardioCount,
+        cardioDurationSeconds,
+        cardioDistanceKm,
         totalVolumeKg,
         improvementCount,
         personalBestCount,
@@ -1600,7 +1904,10 @@ export default function ActiveWorkoutScreen() {
         ),
       });
       hapticSuccess();
-      if (completedHistorySets.some((set) => set.reps > 0))
+      if (
+        completedCardioCount > 0 ||
+        completedHistorySets.some((set) => set.reps > 0)
+      )
         void playAppSound("workoutComplete", feedbackSettingsRef.current);
     } catch (error) {
       if (
@@ -1777,6 +2084,10 @@ export default function ActiveWorkoutScreen() {
       )
     : 0;
   const focusExercise = workout.exercises[focusExerciseIndex];
+  const focusIsCardio = focusExercise && isCardioExercise(focusExercise);
+  const focusCardio = focusExercise
+    ? session.cardioValues?.[focusExercise.id]
+    : undefined;
   const focusValues = focusExercise
     ? (session.setValues[focusExercise.id] ?? [])
     : [];
@@ -1795,8 +2106,7 @@ export default function ActiveWorkoutScreen() {
     lastFocusPosition.current !== null &&
     lastFocusPosition.current !== focusPosition
   )
-    slideDirection.current =
-      focusPosition > lastFocusPosition.current ? 1 : -1;
+    slideDirection.current = focusPosition > lastFocusPosition.current ? 1 : -1;
   lastFocusPosition.current = focusPosition;
   const focusChecked = focusChecks[focusSetIndex] ?? false;
   const focusBaseline =
@@ -1804,6 +2114,14 @@ export default function ActiveWorkoutScreen() {
       ? (session.baselineSetValues[focusExercise.id]?.[focusSetIndex] ??
         focusValue)
       : null;
+  const focusHasHistory =
+    focusExercise &&
+    findLastPerformedSet(
+      substitutionHistory.current,
+      workout.id,
+      focusExercise,
+      focusSetIndex + 1,
+    );
   const focusGains =
     focusValue && focusBaseline
       ? gainsForSet(focusValue, focusBaseline, weightUnit)
@@ -1821,40 +2139,6 @@ export default function ActiveWorkoutScreen() {
     ? EFFORT_OPTIONS.find((option) => option.value === completionSummary.effort)
     : undefined;
   const completionRecords = completionSummary?.personalRecords ?? [];
-  const focusLastSets = focusExercise
-    ? lastPerformanceSets.current[focusExercise.id]
-    : undefined;
-  const focusSuggestion =
-    focusExercise && !focusSkipped && focusLastSets
-      ? suggestNextWeight({
-          lastSets: focusLastSets,
-          targets: setValuesForExercise(focusExercise),
-          unit: weightUnit,
-        })
-      : null;
-  const focusOpenWeights = focusValues
-    .filter((_, setIndex) => !focusChecks[setIndex])
-    .map((value) => value.weightKg);
-  const focusSuggestionPending = Boolean(
-    focusSuggestion &&
-      suggestionChangesSets(focusSuggestion, focusOpenWeights, weightUnit),
-  );
-  const focusSuggestionText = focusSuggestion
-    ? formatSuggestedWeight(
-        focusSuggestion,
-        weightUnit,
-        usesDecimalComma(language),
-      )
-    : "";
-  // After a tap the chip stays as a quiet confirmation instead of vanishing.
-  const focusSuggestionApplied = Boolean(
-    focusSuggestion &&
-      !focusSuggestionPending &&
-      focusOpenWeights.length > 0 &&
-      focusExercise &&
-      appliedSuggestions.current.has(focusExercise.id),
-  );
-
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
       <ScrollView
@@ -1963,11 +2247,19 @@ export default function ActiveWorkoutScreen() {
         <View
           accessible
           accessibilityRole="progressbar"
-          accessibilityLabel={t(
-            `${completedCount} von ${totalSets} Sätzen erledigt`,
-            `${completedCount} of ${totalSets} sets done`,
-            `${completedCount} z ${totalSets} serii ukończono`,
-          )}
+          accessibilityLabel={
+            hasCardio
+              ? t(
+                  `${completedCount} von ${totalSets} Abschnitten erledigt`,
+                  `${completedCount} of ${totalSets} sections done`,
+                  `${completedCount} z ${totalSets} części ukończono`,
+                )
+              : t(
+                  `${completedCount} von ${totalSets} Sätzen erledigt`,
+                  `${completedCount} of ${totalSets} sets done`,
+                  `${completedCount} z ${totalSets} serii ukończono`,
+                )
+          }
           style={{
             marginTop: 16,
             height: 4,
@@ -2018,7 +2310,10 @@ export default function ActiveWorkoutScreen() {
                 color: colors.muted,
               }}
             >
-              {completedCount}/{totalSets} {t("Sätze", "sets", "serii")}
+              {completedCount}/{totalSets}{" "}
+              {hasCardio
+                ? t("erledigt", "done", "ukończono")
+                : t("Sätze", "sets", "serii")}
             </Text>
           </View>
           {improvement ? (
@@ -2038,7 +2333,7 @@ export default function ActiveWorkoutScreen() {
               {improvement.weightGainKg ? (
                 <ProgressMark
                   icon="dumbbell.fill"
-                  value={`+${displayWeightGain(improvement.weightGainKg, weightUnit)}`}
+                  value={`+${displayWeightGain(improvement.weightGainKg, weightUnit, usesDecimalComma(language))}`}
                   size={15}
                 />
               ) : null}
@@ -2055,6 +2350,39 @@ export default function ActiveWorkoutScreen() {
           )}
         </View>
 
+        {workout.coachProgram?.level === "beginner" && completedCount === 0 ? (
+          <View
+            style={{
+              marginTop: 16,
+              padding: 14,
+              borderRadius: ZAYMAX_DESIGN.radius.card,
+              borderCurve: "continuous",
+              backgroundColor: ZAYMAX_DESIGN.colors.surface,
+              gap: 5,
+            }}
+          >
+            <Text
+              style={{
+                color: ZAYMAX_DESIGN.colors.accent,
+                fontSize: 13,
+                fontWeight: "600",
+              }}
+            >
+              {t(
+                "Aufwärmen & Technik",
+                "Warm-up & technique",
+                "Rozgrzewka i technika",
+              )}
+            </Text>
+            <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 20 }}>
+              {t(
+                "5 Minuten locker bewegen. Übung erst mit leichtem Gewicht ausprobieren. Ein Satz besteht aus mehreren Wiederholungen; hake ihn nach der Ausführung ab.",
+                "Move gently for five minutes. Practice each exercise with a light load. A set contains several repetitions; check it off when performed.",
+                "Poruszaj się lekko przez pięć minut. Wypróbuj ćwiczenie z małym obciążeniem. Seria to kilka powtórzeń; zaznacz ją po wykonaniu.",
+              )}
+            </Text>
+          </View>
+        ) : null}
         {focusExercise ? (
           <Animated.View
             key={focusExercise.id}
@@ -2073,7 +2401,11 @@ export default function ActiveWorkoutScreen() {
               <ExerciseStepButton
                 direction="previous"
                 disabled={focusExerciseIndex === 0}
-                label={t("Vorherige Übung", "Previous exercise", "Poprzednie ćwiczenie")}
+                label={t(
+                  "Vorherige Übung",
+                  "Previous exercise",
+                  "Poprzednie ćwiczenie",
+                )}
                 onPress={() => focusExerciseAt(focusExerciseIndex - 1)}
                 colors={colors}
               />
@@ -2095,7 +2427,11 @@ export default function ActiveWorkoutScreen() {
               <ExerciseStepButton
                 direction="next"
                 disabled={focusExerciseIndex >= exerciseCount - 1}
-                label={t("Nächste Übung", "Next exercise", "Następne ćwiczenie")}
+                label={t(
+                  "Nächste Übung",
+                  "Next exercise",
+                  "Następne ćwiczenie",
+                )}
                 onPress={() => focusExerciseAt(focusExerciseIndex + 1)}
                 colors={colors}
               />
@@ -2113,17 +2449,39 @@ export default function ActiveWorkoutScreen() {
             >
               {focusSkipped
                 ? t("Heute ausgelassen", "Skipped today", "Pominięto dzisiaj")
-                : focusValues.length
-                  ? `${t(
-                      `Satz ${focusSetIndex + 1} von ${focusValues.length}`,
-                      `Set ${focusSetIndex + 1} of ${focusValues.length}`,
-                      `Seria ${focusSetIndex + 1} z ${focusValues.length}`,
-                    )}${focusChecked ? ` · ${t("erledigt", "done", "ukończona")}` : ""}`
-                  : t("Keine Sätze", "No sets", "Brak serii")}
+                : focusIsCardio
+                  ? focusCardio?.completed
+                    ? t(
+                        "Cardio · erledigt",
+                        "Cardio · done",
+                        "Cardio · ukończone",
+                      )
+                    : "Cardio"
+                  : focusValues.length
+                    ? `${t(
+                        `Satz ${focusSetIndex + 1} von ${focusValues.length}`,
+                        `Set ${focusSetIndex + 1} of ${focusValues.length}`,
+                        `Seria ${focusSetIndex + 1} z ${focusValues.length}`,
+                      )}${focusChecked ? ` · ${t("erledigt", "done", "ukończona")}` : ""}`
+                    : t("Keine Sätze", "No sets", "Brak serii")}
             </Text>
 
+            <ExerciseGuide
+              key={focusExercise.id}
+              name={focusExercise.name}
+              kind={focusExercise.kind}
+              coach={coachPreferences.current}
+              disabled={finishing || aborting}
+              onSelect={
+                canSubstitute(session, focusExercise)
+                  ? (item) => chooseAlternative(focusExercise.id, item)
+                  : undefined
+              }
+            />
             {focusSkipped ? (
-              <View style={{ width: "100%", marginTop: 28, alignItems: "center" }}>
+              <View
+                style={{ width: "100%", marginTop: 28, alignItems: "center" }}
+              >
                 <Text
                   style={{
                     ...ZAYMAX_DESIGN.typography.body,
@@ -2171,6 +2529,30 @@ export default function ActiveWorkoutScreen() {
                   </Text>
                 </MotionPressable>
               </View>
+            ) : focusIsCardio && focusCardio ? (
+              <ActiveCardio
+                key={focusExercise.id}
+                exercise={
+                  session.progressionCardio?.[focusExercise.id]
+                    ? {
+                        ...focusExercise,
+                        cardio: session.progressionCardio[focusExercise.id],
+                      }
+                    : focusExercise
+                }
+                smartProgression={Boolean(
+                  session.progressionCardio?.[focusExercise.id],
+                )}
+                value={focusCardio}
+                previous={lastCardio.current[focusExercise.id]}
+                now={clockNow}
+                disabled={finishing || aborting}
+                onChange={(patch) => changeCardio(focusExercise.id, patch)}
+                onToggle={() => toggleCardio(focusExercise.id)}
+                onComplete={() => completeCardio(focusExercise.id)}
+                onSkip={() => toggleExerciseSkipped(focusExercise.id)}
+                onInputFocusChange={onInputFocusChange}
+              />
             ) : focusValue ? (
               <>
                 <Animated.View
@@ -2243,7 +2625,11 @@ export default function ActiveWorkoutScreen() {
                         )
                       }
                       onIncrease={() =>
-                        adjustWeight(focusExercise.id, focusSetIndex, weightStep)
+                        adjustWeight(
+                          focusExercise.id,
+                          focusSetIndex,
+                          weightStep,
+                        )
                       }
                       onChange={(nextValue) =>
                         changeWeight(focusExercise.id, focusSetIndex, nextValue)
@@ -2268,59 +2654,29 @@ export default function ActiveWorkoutScreen() {
                           textAlign: "center",
                         }}
                       >
-                        {t("Letztes Mal", "Last time")}{" "}
+                        {focusHasHistory
+                          ? t("Letztes Mal", "Last time")
+                          : t("Ziel", "Target", "Cel")}{" "}
                         {focusBaseline.weightKg
-                          ? `${focusBaseline.reps} × ${displayWeight(focusBaseline.weightKg, weightUnit)}`
+                          ? `${focusBaseline.reps} × ${displayWeight(focusBaseline.weightKg, weightUnit, usesDecimalComma(language))}`
                           : `${focusBaseline.reps} ${t("Wdh.", "reps")} · ${t("ohne Gewicht", "no weight")}`}
                       </Text>
                     ) : null}
-                    {focusSuggestion &&
-                    (focusSuggestionPending || focusSuggestionApplied) ? (
-                      <WeightSuggestionChip
-                        testID="active-weight-suggestion"
-                        applied={focusSuggestionApplied}
-                        reduceMotion={reduceMotion}
-                        label={
-                          focusSuggestionApplied
-                            ? t(
-                                `${focusSuggestionText} übernommen`,
-                                `${focusSuggestionText} applied`,
-                                `Ustawiono ${focusSuggestionText}`,
-                              )
-                            : t(
-                                `Vorschlag: ${focusSuggestionText}`,
-                                `Suggestion: ${focusSuggestionText}`,
-                                `Propozycja: ${focusSuggestionText}`,
-                              )
-                        }
-                        accessibilityLabel={
-                          focusSuggestionApplied
-                            ? t(
-                                `Vorschlag übernommen: ${focusSuggestionText} für die offenen Sätze`,
-                                `Suggestion applied: ${focusSuggestionText} for the open sets`,
-                                `Propozycja zastosowana: ${focusSuggestionText} dla otwartych serii`,
-                              )
-                            : t(
-                                `Vorschlag übernehmen: ${focusSuggestionText} für die offenen Sätze`,
-                                `Apply suggestion: ${focusSuggestionText} for the open sets`,
-                                `Zastosuj propozycję: ${focusSuggestionText} dla otwartych serii`,
-                              )
-                        }
-                        accessibilityHint={t(
-                          "Letztes Mal hast du alle Sätze geschafft.",
-                          "Last time you completed every set.",
-                          "Ostatnio wykonałeś wszystkie serie.",
+                    {session.progressionSets?.[focusExercise.id] &&
+                    !focusChecks[focusSetIndex] ? (
+                      <Text
+                        testID="active-smart-progression"
+                        style={{
+                          color: ZAYMAX_DESIGN.colors.accent,
+                          fontSize: 13,
+                        }}
+                      >
+                        {t(
+                          "Smart Progression · Ziel automatisch angepasst",
+                          "Smart Progression · Target adjusted automatically",
+                          "Smart Progression · Cel dostosowany automatycznie",
                         )}
-                        onPress={
-                          focusSuggestionApplied
-                            ? undefined
-                            : () =>
-                                applyWeightSuggestion(
-                                  focusExercise.id,
-                                  focusSuggestion.weightKg,
-                                )
-                        }
-                      />
+                      </Text>
                     ) : null}
                     {focusHasGain ? (
                       <View
@@ -2341,7 +2697,7 @@ export default function ActiveWorkoutScreen() {
                         {focusGains.weightGainKg ? (
                           <ProgressMark
                             icon="dumbbell.fill"
-                            value={`+${displayWeightGain(focusGains.weightGainKg, weightUnit)}`}
+                            value={`+${displayWeightGain(focusGains.weightGainKg, weightUnit, usesDecimalComma(language))}`}
                             size={14}
                           />
                         ) : null}
@@ -2439,11 +2795,7 @@ export default function ActiveWorkoutScreen() {
                         focusValues.length >= 20 ? 0.3 : pressed ? 0.6 : 1,
                     })}
                   >
-                    <IconSymbol
-                      name="plus"
-                      size={16}
-                      color={colors.muted}
-                    />
+                    <IconSymbol name="plus" size={16} color={colors.muted} />
                   </MotionPressable>
                 </View>
 
@@ -2484,7 +2836,11 @@ export default function ActiveWorkoutScreen() {
                     }}
                   >
                     {focusChecked
-                      ? t("Satz wieder öffnen", "Reopen set", "Otwórz serię ponownie")
+                      ? t(
+                          "Satz wieder öffnen",
+                          "Reopen set",
+                          "Otwórz serię ponownie",
+                        )
                       : t("Satz fertig", "Set done", "Seria gotowa")}
                   </Text>
                 </MotionPressable>
@@ -2559,11 +2915,17 @@ export default function ActiveWorkoutScreen() {
               marginTop: 24,
             }}
           >
-            {t(
-              "Alle Sätze erledigt. Stark!",
-              "All sets done. Strong work!",
-              "Wszystkie serie ukończone. Mocno!",
-            )}
+            {hasCardio
+              ? t(
+                  "Alles erledigt. Stark!",
+                  "All done. Great work!",
+                  "Wszystko ukończone. Świetna robota!",
+                )
+              : t(
+                  "Alle Sätze erledigt. Stark!",
+                  "All sets done. Strong work!",
+                  "Wszystkie serie ukończone. Mocno!",
+                )}
           </Animated.Text>
         ) : null}
 
@@ -2623,19 +2985,27 @@ export default function ActiveWorkoutScreen() {
             const values = session.setValues[exercise.id] ?? [];
             const checks = session.completedSets[exercise.id] ?? [];
             const skipped = Boolean(session.skippedExercises[exercise.id]);
-            const done = checks.filter(Boolean).length;
+            const cardio = isCardioExercise(exercise);
+            const done = cardio
+              ? Number(Boolean(session.cardioValues?.[exercise.id]?.completed))
+              : checks.filter(Boolean).length;
+            const count = cardio ? 1 : values.length;
             const current = exerciseIndex === focusExerciseIndex;
-            const finished = !skipped && values.length > 0 && done >= values.length;
+            const finished = !skipped && count > 0 && done >= count;
             return (
               <MotionPressable
                 key={exercise.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: current }}
-                accessibilityLabel={t(
-                  `${exercise.name} öffnen, ${skipped ? "ausgelassen" : `${done} von ${values.length} Sätzen`}`,
-                  `Open ${exercise.name}, ${skipped ? "skipped" : `${done} of ${values.length} sets`}`,
-                  `Otwórz ${exercise.name}, ${skipped ? "pominięto" : `${done} z ${values.length} serii`}`,
-                )}
+                accessibilityLabel={
+                  cardio
+                    ? `${exercise.name}, Cardio, ${skipped ? t("ausgelassen", "skipped", "pominięte") : finished ? t("erledigt", "done", "ukończone") : t("offen", "open", "otwarte")}`
+                    : t(
+                        `${exercise.name} öffnen, ${skipped ? "ausgelassen" : `${done} von ${values.length} Sätzen`}`,
+                        `Open ${exercise.name}, ${skipped ? "skipped" : `${done} of ${values.length} sets`}`,
+                        `Otwórz ${exercise.name}, ${skipped ? "pominięto" : `${done} z ${values.length} serii`}`,
+                      )
+                }
                 onPress={() => focusExerciseAt(exerciseIndex)}
                 style={({ pressed }) => ({
                   minHeight: 52,
@@ -2643,7 +3013,8 @@ export default function ActiveWorkoutScreen() {
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 12,
-                  borderTopWidth: exerciseIndex === 0 ? 0 : StyleSheet.hairlineWidth,
+                  borderTopWidth:
+                    exerciseIndex === 0 ? 0 : StyleSheet.hairlineWidth,
                   borderTopColor: colors.border,
                   opacity: pressed ? 0.6 : 1,
                 })}
@@ -2675,13 +3046,24 @@ export default function ActiveWorkoutScreen() {
                 <Text
                   style={{
                     ...ZAYMAX_DESIGN.typography.caption,
-                    color: finished ? ZAYMAX_DESIGN.colors.accent : colors.muted,
+                    color: finished
+                      ? ZAYMAX_DESIGN.colors.accent
+                      : colors.muted,
                     fontVariant: ["tabular-nums"],
                   }}
                 >
                   {skipped
                     ? t("Ausgelassen", "Skipped", "Pominięto")
-                    : `${done}/${values.length}`}
+                    : cardio
+                      ? finished
+                        ? t("Erledigt", "Done", "Gotowe")
+                        : formatWorkoutClock(
+                            elapsedCardioSeconds(
+                              session.cardioValues?.[exercise.id],
+                              clockNow,
+                            ),
+                          )
+                      : `${done}/${values.length}`}
                 </Text>
               </MotionPressable>
             );
@@ -2723,6 +3105,7 @@ export default function ActiveWorkoutScreen() {
       </ScrollView>
 
       {feedbackSettings.restTimerEnabled &&
+        !focusIsCardio &&
         !effortPromptVisible &&
         !completionSummary &&
         !sharePreviewVisible && (
@@ -3011,83 +3394,107 @@ export default function ActiveWorkoutScreen() {
                 <View
                   style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}
                 >
-                  <SummaryMetric
-                    label={t("Sätze", "Sets")}
-                    value={String(completionSummary.completedSets)}
-                    countTo={completionSummary.completedSets}
-                    formatCount={(value) => String(Math.round(value))}
-                    animate={!reduceMotion}
-                    colors={colors}
-                  />
+                  {completionSummary.completedSets > 0 && (
+                    <SummaryMetric
+                      label={t("Sätze", "Sets")}
+                      value={String(completionSummary.completedSets)}
+                      countTo={completionSummary.completedSets}
+                      formatCount={(value) => String(Math.round(value))}
+                      animate={!reduceMotion}
+                      colors={colors}
+                    />
+                  )}
                   <SummaryMetric
                     label={t("Übungen", "Exercises", "Ćwiczenia")}
                     value={String(completionSummary.exerciseCount)}
                     colors={colors}
                   />
-                  <SummaryMetric
-                    label={t("Volumen", "Volume", "Objętość")}
-                    value={formatVolume(
-                      completionSummary.totalVolumeKg,
-                      weightUnit,
-                      language,
-                    )}
-                    countTo={displayVolume(
-                      completionSummary.totalVolumeKg,
-                      weightUnit,
-                    )}
-                    formatCount={(value) =>
-                      `${formatDisplayNumber(Math.round(value), language)} ${weightUnit}`
-                    }
-                    animate={!reduceMotion}
-                    colors={colors}
-                    wide
-                  />
-                </View>
-                <View
-                  testID="workout-summary-achievements"
-                  style={{
-                    marginTop: 16,
-                    paddingTop: 14,
-                    borderTopWidth: StyleSheet.hairlineWidth,
-                    borderTopColor: colors.border,
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    gap: 16,
-                  }}
-                >
-                  <SummaryMetric
-                    label={t("Sätze verbessert", "Sets improved")}
-                    value={String(completionSummary.improvementCount)}
-                    colors={colors}
-                    accent={completionSummary.improvementCount > 0}
-                    secondary
-                  />
-                  <SummaryMetric
-                    label={t("Neue Übungsrekorde", "New exercise records")}
-                    value={String(completionSummary.personalBestCount)}
-                    colors={colors}
-                    accent={completionSummary.personalBestCount > 0}
-                    secondary
-                  />
-                </View>
-                <Text
-                  className="mt-4 text-muted"
-                  style={ZAYMAX_DESIGN.typography.caption}
-                >
-                  {t(
-                    "Sätze verbessert: mehr Wiederholungen oder Gewicht als beim letzten Training.",
-                    "Sets improved: more repetitions or weight than in your last workout.",
+                  {completionSummary.completedSets > 0 && (
+                    <SummaryMetric
+                      label={t("Volumen", "Volume", "Objętość")}
+                      value={formatVolume(
+                        completionSummary.totalVolumeKg,
+                        weightUnit,
+                        language,
+                      )}
+                      countTo={displayVolume(
+                        completionSummary.totalVolumeKg,
+                        weightUnit,
+                      )}
+                      formatCount={(value) =>
+                        `${formatDisplayNumber(Math.round(value), language)} ${weightUnit}`
+                      }
+                      animate={!reduceMotion}
+                      colors={colors}
+                      wide
+                    />
                   )}
-                </Text>
-                <Text
-                  className="mt-1 text-muted"
-                  style={ZAYMAX_DESIGN.typography.caption}
-                >
-                  {t(
-                    "Neue Übungsrekorde: dein bisher höchster Wert bei Wiederholungen oder Gewicht.",
-                    "New exercise records: your highest repetition or weight value so far.",
+                  {!!completionSummary.completedCardioCount && (
+                    <SummaryMetric
+                      label="Cardio"
+                      value={formatWorkoutClock(
+                        completionSummary.cardioDurationSeconds ?? 0,
+                      )}
+                      colors={colors}
+                    />
                   )}
-                </Text>
+                  {completionSummary.cardioDistanceKm !== undefined && (
+                    <SummaryMetric
+                      label={t("Strecke", "Distance", "Dystans")}
+                      value={`${formatHistoryVolume(completionSummary.cardioDistanceKm, language === "de" ? "de-DE" : language === "pl" ? "pl-PL" : "en-US")} km`}
+                      colors={colors}
+                    />
+                  )}
+                </View>
+                {completionSummary.completedSets > 0 && (
+                  <>
+                    <View
+                      testID="workout-summary-achievements"
+                      style={{
+                        marginTop: 16,
+                        paddingTop: 14,
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: colors.border,
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                        gap: 16,
+                      }}
+                    >
+                      <SummaryMetric
+                        label={t("Sätze verbessert", "Sets improved")}
+                        value={String(completionSummary.improvementCount)}
+                        colors={colors}
+                        accent={completionSummary.improvementCount > 0}
+                        secondary
+                      />
+                      <SummaryMetric
+                        label={t("Neue Übungsrekorde", "New exercise records")}
+                        value={String(completionSummary.personalBestCount)}
+                        colors={colors}
+                        accent={completionSummary.personalBestCount > 0}
+                        secondary
+                      />
+                    </View>
+                    <Text
+                      className="mt-4 text-muted"
+                      style={ZAYMAX_DESIGN.typography.caption}
+                    >
+                      {t(
+                        "Sätze verbessert: mehr Wiederholungen oder Gewicht als beim letzten Training.",
+                        "Sets improved: more repetitions or weight than in your last workout.",
+                      )}
+                    </Text>
+                    <Text
+                      className="mt-1 text-muted"
+                      style={ZAYMAX_DESIGN.typography.caption}
+                    >
+                      {t(
+                        "Neue Übungsrekorde: dein bisher höchster Wert bei Wiederholungen oder Gewicht.",
+                        "New exercise records: your highest repetition or weight value so far.",
+                      )}
+                    </Text>
+                  </>
+                )}
               </Animated.View>
 
               {completionRecords.length ? (
@@ -3453,7 +3860,8 @@ function SummaryMetric({
   animate?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
-  const counting = animate && countTo !== undefined && formatCount !== undefined;
+  const counting =
+    animate && countTo !== undefined && formatCount !== undefined;
   const count = useCountUp(countTo ?? 0, counting);
   const shownValue =
     counting && count < (countTo ?? 0) ? formatCount!(count) : value;
@@ -3762,7 +4170,9 @@ function NumberField({
     <MotionPressable
       accessibilityRole="button"
       accessibilityLabel={`${label} ${
-        kind === "decrease" ? t("verringern", "decrease") : t("erhöhen", "increase")
+        kind === "decrease"
+          ? t("verringern", "decrease")
+          : t("erhöhen", "increase")
       }`}
       hitSlop={4}
       onPress={() => {
@@ -3806,68 +4216,71 @@ function NumberField({
       }}
     >
       <Animated.View style={[{ width: "100%" }, tickStyle]}>
-      <TextInput
-        accessibilityLabel={label}
-        value={draft}
-        placeholder="0"
-        placeholderTextColor={colors.muted}
-        selectTextOnFocus
-        maxLength={integer ? 3 : 8}
-        maxFontSizeMultiplier={1.3}
-        keyboardType={integer ? "number-pad" : "decimal-pad"}
-        onFocus={() => {
-          setFocused(true);
-          onInputFocusChange(fieldId, true);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          onInputFocusChange(fieldId, false);
-          setDraft(formattedValue);
-        }}
-        onChangeText={(text) => {
-          const sanitized = integer
-            ? text.replace(/\D/g, "")
-            : text.replace(",", ".").replace(/[^0-9.]/g, "");
-          const [whole = "", ...decimalParts] = sanitized.split(".");
-          const normalized = integer
-            ? sanitized
-            : decimalParts.length
-              ? `${whole}.${decimalParts.join("").slice(0, 2)}`
-              : whole;
-          setDraft(
-            integer
-              ? normalized
-              : normalized.replace(".", usesDecimalComma(language) ? "," : "."),
-          );
-          const parsed = Number(normalized);
-          if (normalized !== "" && Number.isFinite(parsed)) {
-            lastTypedValue.current = integer
-              ? Math.round(parsed)
-              : Number(parsed.toFixed(2));
-            onChange(parsed);
-          }
-          if (normalized === "" && !integer) {
-            lastTypedValue.current = 0;
-            onChange(0);
-          }
-        }}
-        style={{
-          width: "100%",
-          minHeight: 72,
-          paddingVertical: 4,
-          borderRadius: ZAYMAX_DESIGN.radius.input,
-          borderCurve: "continuous",
-          backgroundColor: focused
-            ? ZAYMAX_DESIGN.colors.surfaceRaised
-            : "transparent",
-          textAlign: "center",
-          color: colors.foreground,
-          fontSize,
-          fontWeight: "600",
-          letterSpacing: -1,
-          fontVariant: ["tabular-nums"],
-        }}
-      />
+        <TextInput
+          accessibilityLabel={label}
+          value={draft}
+          placeholder="0"
+          placeholderTextColor={colors.muted}
+          selectTextOnFocus
+          maxLength={integer ? 3 : 8}
+          maxFontSizeMultiplier={1.3}
+          keyboardType={integer ? "number-pad" : "decimal-pad"}
+          onFocus={() => {
+            setFocused(true);
+            onInputFocusChange(fieldId, true);
+          }}
+          onBlur={() => {
+            setFocused(false);
+            onInputFocusChange(fieldId, false);
+            setDraft(formattedValue);
+          }}
+          onChangeText={(text) => {
+            const sanitized = integer
+              ? text.replace(/\D/g, "")
+              : text.replace(",", ".").replace(/[^0-9.]/g, "");
+            const [whole = "", ...decimalParts] = sanitized.split(".");
+            const normalized = integer
+              ? sanitized
+              : decimalParts.length
+                ? `${whole}.${decimalParts.join("").slice(0, 2)}`
+                : whole;
+            setDraft(
+              integer
+                ? normalized
+                : normalized.replace(
+                    ".",
+                    usesDecimalComma(language) ? "," : ".",
+                  ),
+            );
+            const parsed = Number(normalized);
+            if (normalized !== "" && Number.isFinite(parsed)) {
+              lastTypedValue.current = integer
+                ? Math.round(parsed)
+                : Number(parsed.toFixed(2));
+              onChange(parsed);
+            }
+            if (normalized === "" && !integer) {
+              lastTypedValue.current = 0;
+              onChange(0);
+            }
+          }}
+          style={{
+            width: "100%",
+            minHeight: 72,
+            paddingVertical: 4,
+            borderRadius: ZAYMAX_DESIGN.radius.input,
+            borderCurve: "continuous",
+            backgroundColor: focused
+              ? ZAYMAX_DESIGN.colors.surfaceRaised
+              : "transparent",
+            textAlign: "center",
+            color: colors.foreground,
+            fontSize,
+            fontWeight: "600",
+            letterSpacing: -1,
+            fontVariant: ["tabular-nums"],
+          }}
+        />
       </Animated.View>
       {caption ? (
         <Text
@@ -3904,91 +4317,4 @@ function ChipPop({
 }) {
   const style = usePop(done, !reduceMotion);
   return <Animated.View style={style}>{children}</Animated.View>;
-}
-
-/**
- * Quiet progressive-overload hint next to "Last time". A tap applies the
- * weight to the open sets; it then settles into a muted confirmation.
- */
-function WeightSuggestionChip({
-  testID,
-  label,
-  accessibilityLabel,
-  accessibilityHint,
-  applied,
-  reduceMotion,
-  onPress,
-}: {
-  testID: string;
-  label: string;
-  accessibilityLabel: string;
-  accessibilityHint: string;
-  applied: boolean;
-  reduceMotion: boolean;
-  onPress?: () => void;
-}) {
-  const popStyle = usePop(applied, !reduceMotion);
-  return (
-    <MotionPressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityHint={applied ? undefined : accessibilityHint}
-      accessibilityState={{ disabled: applied }}
-      disabled={applied}
-      hitSlop={6}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: 38,
-        paddingHorizontal: 12,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: ZAYMAX_DESIGN.radius.round,
-        borderCurve: "continuous",
-        backgroundColor: applied
-          ? "transparent"
-          : ZAYMAX_DESIGN.colors.accentSoft,
-        opacity: pressed ? 0.65 : 1,
-      })}
-    >
-      <Animated.View
-        style={[
-          { flexDirection: "row", alignItems: "center", gap: 6 },
-          popStyle,
-        ]}
-      >
-        {applied ? (
-          <Text
-            style={{
-              ...ZAYMAX_DESIGN.typography.caption,
-              fontWeight: "700",
-              color: ZAYMAX_DESIGN.colors.accent,
-            }}
-          >
-            ✓
-          </Text>
-        ) : (
-          <IconSymbol
-            name="arrow.up"
-            size={14}
-            color={ZAYMAX_DESIGN.colors.accent}
-          />
-        )}
-        <Text
-          style={{
-            ...ZAYMAX_DESIGN.typography.caption,
-            fontWeight: "600",
-            fontVariant: ["tabular-nums"],
-            color: applied
-              ? ZAYMAX_DESIGN.colors.muted
-              : ZAYMAX_DESIGN.colors.accent,
-            flexShrink: 1,
-          }}
-        >
-          {label}
-        </Text>
-      </Animated.View>
-    </MotionPressable>
-  );
 }
