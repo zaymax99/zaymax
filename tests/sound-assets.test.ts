@@ -119,13 +119,13 @@ describe("original offline ZAYMAX earcons", () => {
             );
           }
         }
-        // At least 9 dB of source headroom, before the app's playback gain.
-        expect(peak).toBeGreaterThan(0.2);
-        expect(peak).toBeLessThan(0.35);
-        expect(rms(samples)).toBeGreaterThan(0.06);
-        expect(rms(samples)).toBeLessThan(0.12);
-        expect(largestStep).toBeLessThan(0.052);
-        expect(largestCurvature).toBeLessThan(0.007);
+        // Louder source peaks, still below clipping, before the app playback gain.
+        expect(peak).toBeGreaterThan(0.48);
+        expect(peak).toBeLessThan(0.78);
+        expect(rms(samples)).toBeGreaterThan(0.12);
+        expect(rms(samples)).toBeLessThan(0.28);
+        expect(largestStep).toBeLessThan(0.12);
+        expect(largestCurvature).toBeLessThan(0.016);
         expect(
           Math.abs(
             samples.reduce((sum, value) => sum + value, 0) / samples.length,

@@ -133,6 +133,32 @@ describe("workout Live Activity JS API", () => {
     expect(workoutActivitySessionId(session)).toBe(payload.sessionId);
   });
 
+  it("mirrors the live workout to the Watch app", async () => {
+    const bridge = {
+      ...makeBridge(),
+      updateWatchWorkout: vi.fn(),
+      endWatchWorkout: vi.fn(),
+    };
+    native.getBridge.mockReturnValue(bridge);
+    await startWorkoutActivity(session, state);
+    expect(bridge.updateWatchWorkout).toHaveBeenCalledOnce();
+    expect(JSON.parse(bridge.updateWatchWorkout.mock.calls[0][0])).toEqual(
+      expect.objectContaining({
+        active: true,
+        workoutName: "Push Day",
+        exerciseName: "Bankdrücken",
+        setNumber: 2,
+        setCount: 4,
+      }),
+    );
+    await updateWorkoutActivity(session, { ...state, setNumber: 3 });
+    expect(JSON.parse(bridge.updateWatchWorkout.mock.calls[1][0]).setNumber).toBe(
+      3,
+    );
+    await endWorkoutActivity(session);
+    expect(bridge.endWatchWorkout).toHaveBeenCalledOnce();
+  });
+
   it("skips identical updates and resends after a change", async () => {
     const bridge = makeBridge();
     native.getBridge.mockReturnValue(bridge);
@@ -259,7 +285,7 @@ describe("workout Live Activity native wiring", () => {
 
   it("weak-links ActivityKit so the iOS 15.1 app still launches", () => {
     expect(read(bridgeDir, "ZaymaxWidgetBridge.podspec")).toContain(
-      "s.weak_frameworks = 'ActivityKit'",
+      "s.weak_frameworks = 'ActivityKit', 'WatchConnectivity'",
     );
     const bridgeSource = read(bridgeDir, "ZaymaxWidgetBridgeModule.swift");
     for (const fn of [
@@ -267,8 +293,27 @@ describe("workout Live Activity native wiring", () => {
       "updateWorkoutActivity",
       "endWorkoutActivity",
       "areWorkoutActivitiesEnabled",
+      "updateWatchWorkout",
+      "endWatchWorkout",
     ])
       expect(bridgeSource).toContain(`"${fn}"`);
+  });
+
+  it("keeps Always On, Dynamic Island and Watch surfaces readable", () => {
+    const activity = read(widgetDir, "ZaymaxWorkoutLiveActivity.swift");
+    expect(activity).toContain("isLuminanceReduced");
+    expect(activity).toContain("supplementalActivityFamilies([.small])");
+    expect(activity).toContain("DynamicIslandExpandedRegion(.bottom)");
+    expect(activity).toContain("activityBackgroundTint(activityInk)");
+    const watchDir = path.join(root, "targets", "ZaymaxWatch");
+    const watchConfig = require(path.join(watchDir, "expo-target.config.js"));
+    expect(watchConfig(config).type).toBe("watch");
+    expect(read(watchDir, "ZaymaxWatchApp.swift")).toContain(
+      "WCSessionDelegate",
+    );
+    expect(read(watchDir, "ZaymaxWatchApp.swift")).toContain(
+      "isLuminanceReduced",
+    );
   });
 
   it.each(["de", "en", "pl"])(

@@ -12,7 +12,8 @@ import {
 
 export type { AppSoundEvent } from "./sound-assets";
 
-const VOLUME = 0.25;
+/** Foreground playback gain. Mute, Silent Mode and per-event toggles stay unchanged. */
+export const APP_SOUND_VOLUME = 0.82;
 const MIN_EVENT_GAP_MS = 180;
 const MAX_START_DELAY_MS = 1200;
 const PRIORITY: Record<AppSoundEvent, number> = {
@@ -92,7 +93,7 @@ async function getNativeAudio() {
 }
 
 /**
- * Quiet, offline feedback; no microphone, background audio or music ducking.
+ * Offline feedback; no microphone, background audio or music ducking.
  * Preview bypasses only ZAYMAX's category/master toggles, never iOS silent mode.
  * No sounds are queued: a delayed or lower-priority effect is simply omitted.
  */
@@ -165,7 +166,7 @@ export async function playAppSound(
       }
       const asset = Asset.fromModule(source);
       const player = new Audio(asset.localUri ?? asset.uri);
-      player.volume = VOLUME;
+      player.volume = APP_SOUND_VOLUME;
       player.loop = false;
       player.onended = () => finish(slot);
       player.onerror = () => finish(slot);
@@ -197,7 +198,7 @@ export async function playAppSound(
       keepAudioSessionActive: false,
     });
     slot.dispose.push(() => player.remove());
-    player.volume = VOLUME;
+    player.volume = APP_SOUND_VOLUME;
     player.loop = false;
     const subscription = player.addListener(
       "playbackStatusUpdate",
