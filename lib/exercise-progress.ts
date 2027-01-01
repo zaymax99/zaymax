@@ -26,7 +26,7 @@ const normalizeName = (name: string | undefined) =>
 export function topSetWeightKg(
   exercise: WorkoutHistoryExercise,
 ): number | undefined {
-  if (exercise.skipped) return undefined;
+  if (exercise.skipped || exercise.kind === "cardio") return undefined;
   let top: number | undefined;
   for (const set of exercise.sets) {
     if (!Number.isFinite(set.reps) || set.reps <= 0) continue;
@@ -48,9 +48,14 @@ export function topSetWeightKg(
  */
 export function buildExerciseProgressSeries(
   history: readonly WorkoutHistoryEntry[],
-  exercise: { exerciseId?: string; name?: string },
+  exercise: {
+    exerciseId?: string;
+    name?: string;
+    kind?: "strength" | "cardio";
+  },
   options: { untilEntryId?: string; limit?: number } = {},
 ): ExerciseProgressPoint[] {
+  if (exercise.kind === "cardio") return [];
   const name = normalizeName(exercise.name);
   let start = 0;
   if (options.untilEntryId !== undefined) {

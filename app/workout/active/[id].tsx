@@ -35,6 +35,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassMaterial } from "@/components/glass-material";
 import { Alert } from "@/lib/app-alert";
 import { GlassButton } from "@/components/glass-button";
+import { ActiveCardio } from "@/components/active-cardio";
+import {
+  createActiveCardioValue,
+  elapsedCardioSeconds,
+  finishCardio,
+  isCardioExercise,
+  isPerformedCardio,
+  pauseCardio,
+  startCardio,
+  validCardioValues,
+} from "@/lib/cardio";
 import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
 import { ScrollEdgeFade } from "@/components/scroll-edge-fade";
 import { MotionPressable } from "@/components/motion-pressable";
@@ -102,11 +113,13 @@ import {
   WorkoutDataChangedError,
   type ActiveSession,
   type ActiveSetValue,
+  type CardioValues,
   type SetGains,
   type WeightUnit,
   type Workout,
   type WorkoutEffort,
   type WorkoutHistoryEntry,
+  type WorkoutHistoryExercise,
 } from "@/lib/workouts";
 import { useColors } from "@/hooks/use-colors";
 import { useWorkoutInputEditing } from "@/hooks/use-workout-input-editing";
@@ -126,6 +139,7 @@ import {
 import { useGlassPreferences } from "@/lib/glass-preferences";
 import {
   findLastPerformedSet,
+  findLastPerformedCardio,
   formatHistoryVolume,
 } from "@/lib/workout-history";
 import {
@@ -187,6 +201,9 @@ type CompletionSummary = {
   skippedExerciseCount: number;
   durationSeconds: number;
   completedSets: number;
+  completedCardioCount?: number;
+  cardioDurationSeconds?: number;
+  cardioDistanceKm?: number;
   totalVolumeKg: number;
   improvementCount: number;
   personalBestCount: number;
@@ -219,7 +236,7 @@ type FocusTarget = { exerciseId: string; setIndex: number };
  * caller can advance before React applies the pending session update.
  */
 function findOpenSet(
-  exercises: readonly { id: string }[],
+  exercises: readonly { id: string; kind?: string }[],
   current: ActiveSession,
   from?: FocusTarget | null,
   assumeChecked?: FocusTarget | null,
@@ -238,6 +255,14 @@ function findOpenSet(
   for (let step = 0; step <= exercises.length; step++) {
     const exercise = exercises[(start + step) % exercises.length];
     if (current.skippedExercises[exercise.id]) continue;
+    if (isCardioExercise(exercise)) {
+      if (
+        !current.cardioValues?.[exercise.id]?.completed &&
+        assumeChecked?.exerciseId !== exercise.id
+      )
+        return { exerciseId: exercise.id, setIndex: 0 };
+      continue;
+    }
     const count = current.setValues[exercise.id]?.length ?? 0;
     // First pass over the starting exercise begins after `from`; the final
     // wrap-around pass revisits its earlier sets.
@@ -270,6 +295,7 @@ export default function ActiveWorkoutScreen() {
   const lastPerformanceSets = useRef<
     Record<string, WorkoutHistoryEntry["exercises"][number]["sets"]>
   >({});
+  const lastCardio = useRef<Record<string, CardioValues | undefined>>({});
   const appliedSuggestions = useRef(new Set<string>());
   // Keep scroll geometry stable. While typing this also clears the dismiss button.
   const restDockClearance = feedbackSettings.restTimerEnabled
@@ -304,6 +330,7 @@ export default function ActiveWorkoutScreen() {
     useState<CompletionSummary | null>(null);
   const [improvement, setImprovement] = useState<Improvement | null>(null);
   const [focus, setFocus] = useState<FocusTarget | null>(null);
+  const [clockNow, setClockNow] = useState(Date.now);
   // Which way the focus content slides in: forward (next set/exercise) or back.
   const slideDirection = useRef<1 | -1>(1);
   const lastFocusPosition = useRef<number | null>(null);
@@ -395,12 +422,28 @@ export default function ActiveWorkoutScreen() {
           completedSets: {},
           setValues: {},
           baselineSetValues: {},
+          cardioValues: {},
           restSeconds: settings.restSeconds || DEFAULT_REST,
           restRemaining: canResume ? (existing.restRemaining ?? 0) : 0,
           restEndsAt: canResume ? existing.restEndsAt : undefined,
         };
 
         found.exercises.forEach((exercise) => {
+          if (isCardioExercise(exercise)) {
+            initial.cardioValues![exercise.id] =
+              canResume && existing.cardioValues?.[exercise.id]
+                ? { ...existing.cardioValues[exercise.id] }
+                : createActiveCardioValue(exercise);
+            lastCardio.current[exercise.id] = findLastPerformedCardio(
+              history,
+              found.id,
+              exercise,
+            );
+            initial.setValues[exercise.id] = [];
+            initial.baselineSetValues[exercise.id] = [];
+            initial.completedSets[exercise.id] = [];
+            return;
+          }
           const templateValues = setValuesForExercise(exercise);
           const resumedValues = canResume
             ? existing.setValues?.[exercise.id]
@@ -587,6 +630,7 @@ export default function ActiveWorkoutScreen() {
 
   useEffect(() => {
     const updateClock = () => {
+      setClockNow(Date.now());
       const current = sessionRef.current;
       if (!current) return;
       const elapsed = calculateRunningWorkoutSeconds(
@@ -707,7 +751,13 @@ export default function ActiveWorkoutScreen() {
                 ? sum
                 : sum + sets.filter(Boolean).length,
             0,
-          )
+          ) +
+          Object.entries(session.cardioValues ?? {}).filter(
+            ([exerciseId, value]) =>
+              !session.skippedExercises[exerciseId] &&
+              value.completed &&
+              isPerformedCardio(value),
+          ).length
         : 0,
     [session],
   );
@@ -718,10 +768,14 @@ export default function ActiveWorkoutScreen() {
             (sum, [exerciseId, values]) =>
               session.skippedExercises[exerciseId] ? sum : sum + values.length,
             0,
-          )
+          ) +
+          Object.keys(session.cardioValues ?? {}).filter(
+            (exerciseId) => !session.skippedExercises[exerciseId],
+          ).length
         : 0,
     [session],
   );
+  const hasCardio = Boolean(workout?.exercises.some(isCardioExercise));
   const progress =
     totalSets === 0 ? 100 : Math.min(100, (completedCount / totalSets) * 100);
   const timerText = `${String(Math.floor(restDisplayRemaining / 60)).padStart(2, "0")}:${String(restDisplayRemaining % 60).padStart(2, "0")}`;
@@ -734,12 +788,24 @@ export default function ActiveWorkoutScreen() {
       ? workout.exercises.find((item) => item.id === focus.exerciseId)
       : undefined;
     if (focus && exercise) {
+      if (isCardioExercise(exercise))
+        return { exerciseId: exercise.id, setIndex: 0 };
       const count = session.setValues[exercise.id]?.length ?? 0;
       return {
         exerciseId: exercise.id,
         setIndex: Math.max(0, Math.min(focus.setIndex, count - 1)),
       };
     }
+    const runningCardio = workout.exercises.find((item) => {
+      const value = session.cardioValues?.[item.id];
+      return (
+        isCardioExercise(item) &&
+        !session.skippedExercises[item.id] &&
+        !value?.completed &&
+        Boolean(value?.startedAt)
+      );
+    });
+    if (runningCardio) return { exerciseId: runningCardio.id, setIndex: 0 };
     return (
       findOpenSet(workout.exercises, session) ??
       (workout.exercises[0]
@@ -759,6 +825,9 @@ export default function ActiveWorkoutScreen() {
     if (!exercise) return null;
     return {
       exerciseName: exercise.name,
+      exerciseKind: isCardioExercise(exercise)
+        ? ("cardio" as const)
+        : ("strength" as const),
       setNumber: focused.setIndex + 1,
       setCount: Math.max(1, session.setValues[exercise.id]?.length ?? 1),
       exerciseNumber: index + 1,
@@ -818,6 +887,15 @@ export default function ActiveWorkoutScreen() {
     const current = sessionRef.current;
     const exercise = workout?.exercises[index];
     if (!exercise || !current) return;
+    updateSession((value) => ({
+      ...value,
+      cardioValues: Object.fromEntries(
+        Object.entries(value.cardioValues ?? {}).map(([key, cardio]) => [
+          key,
+          key === exercise.id ? cardio : pauseCardio(cardio),
+        ]),
+      ),
+    }));
     const count = current.setValues[exercise.id]?.length ?? 0;
     const checks = current.completedSets[exercise.id] ?? [];
     const open = Array.from({ length: count }, (_, i) => i).find(
@@ -1030,6 +1108,89 @@ export default function ActiveWorkoutScreen() {
     hapticTap();
   }
 
+  function changeCardio(exerciseId: string, patch: Partial<CardioValues>) {
+    updateSession((current) => {
+      const value = current.cardioValues?.[exerciseId];
+      if (!value || current.skippedExercises[exerciseId]) return current;
+      const next = { ...value, ...patch };
+      if (!validCardioValues(next) || !isPerformedCardio(next))
+        next.completed = false;
+      return {
+        ...current,
+        cardioValues: { ...current.cardioValues, [exerciseId]: next },
+      };
+    });
+  }
+
+  function toggleCardio(exerciseId: string) {
+    const value = sessionRef.current?.cardioValues?.[exerciseId];
+    if (
+      !value ||
+      (!value.startedAt && !validCardioValues(value)) ||
+      sessionRef.current?.skippedExercises[exerciseId] ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
+    const now = Date.now();
+    updateSession((current) => ({
+      ...current,
+      restEndsAt: undefined,
+      restRemaining: 0,
+      cardioValues: Object.fromEntries(
+        Object.entries(current.cardioValues ?? {}).map(([key, cardio]) => [
+          key,
+          key === exerciseId && !cardio.startedAt
+            ? startCardio(cardio, now)
+            : pauseCardio(cardio, now),
+        ]),
+      ),
+    }));
+    setTimerRunning(false);
+    setRestDisplayRemaining(0);
+    void cancelRestTimerNotification();
+    hapticSelection();
+  }
+
+  function completeCardio(exerciseId: string) {
+    const value = sessionRef.current?.cardioValues?.[exerciseId];
+    if (
+      !value ||
+      !validCardioValues(value) ||
+      elapsedCardioSeconds(value) <= 0 ||
+      !workout ||
+      sessionRef.current?.skippedExercises[exerciseId] ||
+      value.completed ||
+      finishingRef.current ||
+      abortingRef.current
+    )
+      return;
+    updateSession((current) => ({
+      ...current,
+      restEndsAt: undefined,
+      restRemaining: 0,
+      cardioValues: {
+        ...current.cardioValues,
+        [exerciseId]: finishCardio(current.cardioValues![exerciseId]),
+      },
+    }));
+    setTimerRunning(false);
+    setRestDisplayRemaining(0);
+    void cancelRestTimerNotification();
+    hapticSuccess();
+    const key = `${exerciseId}:cardio`;
+    if (!rewardedSets.current.has(key)) {
+      rewardedSets.current.add(key);
+      void playAppSound("setComplete", feedbackSettingsRef.current);
+    }
+    setFocus(
+      findOpenSet(workout.exercises, sessionRef.current!, {
+        exerciseId,
+        setIndex: 0,
+      }) ?? { exerciseId, setIndex: 0 },
+    );
+  }
+
   function toggleExerciseSkipped(exerciseId: string) {
     updateSession((current) => {
       const skipped = !current.skippedExercises[exerciseId];
@@ -1039,6 +1200,17 @@ export default function ActiveWorkoutScreen() {
           ...current.skippedExercises,
           [exerciseId]: skipped,
         },
+        cardioValues: current.cardioValues?.[exerciseId]
+          ? {
+              ...current.cardioValues,
+              [exerciseId]: {
+                ...pauseCardio(current.cardioValues[exerciseId]),
+                completed: skipped
+                  ? false
+                  : current.cardioValues[exerciseId].completed,
+              },
+            }
+          : current.cardioValues,
       };
     });
     hapticSelection();
@@ -1224,6 +1396,15 @@ export default function ActiveWorkoutScreen() {
     if (!sessionRef.current || finishingRef.current || abortingRef.current)
       return;
     const requestedAt = Date.now();
+    updateSession((current) => ({
+      ...current,
+      cardioValues: Object.fromEntries(
+        Object.entries(current.cardioValues ?? {}).map(([key, value]) => [
+          key,
+          pauseCardio(value, requestedAt),
+        ]),
+      ),
+    }));
     finishRequestedAtRef.current = requestedAt;
     const current = sessionRef.current;
     if (current) {
@@ -1342,24 +1523,35 @@ export default function ActiveWorkoutScreen() {
     hapticAction();
     // Native set/skip taps can precede React's next render. The confirmation
     // must describe the same current snapshot that completion will save.
-    const missing = Object.entries(current.setValues).reduce(
-      (sum, [exerciseId, values]) =>
-        current.skippedExercises[exerciseId]
-          ? sum
-          : sum +
-            values.filter(
-              (_, index) => !current.completedSets[exerciseId]?.[index],
-            ).length,
-      0,
-    );
+    const missingCardio = Object.entries(current.cardioValues ?? {}).filter(
+      ([key, value]) => !current.skippedExercises[key] && !value.completed,
+    ).length;
+    const missing =
+      missingCardio +
+      Object.entries(current.setValues).reduce(
+        (sum, [exerciseId, values]) =>
+          current.skippedExercises[exerciseId]
+            ? sum
+            : sum +
+              values.filter(
+                (_, index) => !current.completedSets[exerciseId]?.[index],
+              ).length,
+        0,
+      );
     if (missing > 0) {
       Alert.alert(
         t("Workout noch nicht fertig", "Workout is not finished yet"),
-        t(
-          `Hake noch ${missing} ${missing === 1 ? "Satz" : "Sätze"} ab oder beende das Workout trotzdem.`,
-          `Complete ${missing} more ${missing === 1 ? "set" : "sets"}, or finish the workout anyway.`,
-          `Oznacz jeszcze ${missing} ${missing === 1 ? "serię" : "serie"} lub zakończ trening mimo to.`,
-        ),
+        hasCardio
+          ? t(
+              "Es sind noch Abschnitte offen. Nur abgeschlossene Sätze und Cardio-Einheiten werden gespeichert. Trotzdem beenden?",
+              "Some sections are unfinished. Only completed sets and cardio sessions will be saved. Finish anyway?",
+              "Niektóre części nie są ukończone. Zapisane zostaną tylko ukończone serie i cardio. Zakończyć mimo to?",
+            )
+          : t(
+              `Hake noch ${missing} ${missing === 1 ? "Satz" : "Sätze"} ab oder beende das Workout trotzdem.`,
+              `Complete ${missing} more ${missing === 1 ? "set" : "sets"}, or finish the workout anyway.`,
+              `Oznacz jeszcze ${missing} ${missing === 1 ? "serię" : "serie"} lub zakończ trening mimo to.`,
+            ),
         [
           { text: t("Weiter trainieren", "Keep training"), style: "cancel" },
           {
@@ -1416,8 +1608,29 @@ export default function ActiveWorkoutScreen() {
         loadWorkoutHistory(),
       ]);
       const historyExercises = workout.exercises
-        .map((exercise) => {
+        .map<WorkoutHistoryExercise>((exercise) => {
           const skipped = Boolean(activeSession.skippedExercises[exercise.id]);
+          if (isCardioExercise(exercise)) {
+            const value = activeSession.cardioValues?.[exercise.id];
+            return {
+              exerciseId: exercise.id,
+              name: exercise.name,
+              kind: "cardio",
+              skipped: skipped || undefined,
+              sets: [],
+              cardio:
+                !skipped &&
+                value?.completed &&
+                validCardioValues(value) &&
+                isPerformedCardio(value)
+                  ? {
+                      durationSeconds: value.durationSeconds,
+                      distanceKm: value.distanceKm,
+                      inclinePercent: value.inclinePercent,
+                    }
+                  : undefined,
+            };
+          }
           if (skipped) {
             return {
               exerciseId: exercise.id,
@@ -1500,7 +1713,31 @@ export default function ActiveWorkoutScreen() {
             }),
           };
         })
-        .filter((exercise) => exercise.skipped || exercise.sets.length > 0);
+        .filter(
+          (exercise) =>
+            exercise.skipped ||
+            exercise.sets.length > 0 ||
+            isPerformedCardio(exercise.cardio),
+        );
+      const completedCardio = historyExercises.filter(
+        (exercise) =>
+          !exercise.skipped &&
+          isCardioExercise(exercise) &&
+          isPerformedCardio(exercise.cardio),
+      );
+      const completedCardioCount = completedCardio.length;
+      const cardioDurationSeconds = completedCardio.reduce(
+        (sum, exercise) => sum + exercise.cardio!.durationSeconds,
+        0,
+      );
+      const cardioDistanceKm = completedCardio.some(
+        (exercise) => exercise.cardio!.distanceKm !== undefined,
+      )
+        ? completedCardio.reduce(
+            (sum, exercise) => sum + (exercise.cardio!.distanceKm ?? 0),
+            0,
+          )
+        : undefined;
       const completedHistorySets = historyExercises.flatMap(
         (exercise) => exercise.sets,
       );
@@ -1531,6 +1768,9 @@ export default function ActiveWorkoutScreen() {
         durationSeconds,
         totalVolumeKg,
         completedSetCount: completedHistorySets.length,
+        completedCardioCount,
+        cardioDurationSeconds,
+        cardioDistanceKm,
         improvementCount,
         personalBestCount,
         effort,
@@ -1538,11 +1778,14 @@ export default function ActiveWorkoutScreen() {
       };
       const updatedWorkouts = all.map((item) => {
         if (item.id !== workout.id) return item;
+        if (completedCardioCount === 0 && completedHistorySets.length === 0)
+          return item;
         return {
           ...item,
           completedAt,
           updatedAt: completedAt,
           exercises: item.exercises.map((exercise) => {
+            if (isCardioExercise(exercise)) return exercise;
             if (activeSession.skippedExercises[exercise.id]) return exercise;
             const values =
               activeSession.setValues[exercise.id] ??
@@ -1582,13 +1825,18 @@ export default function ActiveWorkoutScreen() {
       setCompletionSummary({
         workoutTitle: workout.title,
         exerciseCount: historyExercises.filter(
-          (exercise) => !exercise.skipped && exercise.sets.length > 0,
+          (exercise) =>
+            !exercise.skipped &&
+            (exercise.sets.length > 0 || isPerformedCardio(exercise.cardio)),
         ).length,
         skippedExerciseCount: historyExercises.filter(
           (exercise) => exercise.skipped,
         ).length,
         durationSeconds,
         completedSets: completedHistorySets.length,
+        completedCardioCount,
+        cardioDurationSeconds,
+        cardioDistanceKm,
         totalVolumeKg,
         improvementCount,
         personalBestCount,
@@ -1777,6 +2025,10 @@ export default function ActiveWorkoutScreen() {
       )
     : 0;
   const focusExercise = workout.exercises[focusExerciseIndex];
+  const focusIsCardio = focusExercise && isCardioExercise(focusExercise);
+  const focusCardio = focusExercise
+    ? session.cardioValues?.[focusExercise.id]
+    : undefined;
   const focusValues = focusExercise
     ? (session.setValues[focusExercise.id] ?? [])
     : [];
@@ -2113,7 +2365,15 @@ export default function ActiveWorkoutScreen() {
             >
               {focusSkipped
                 ? t("Heute ausgelassen", "Skipped today", "Pominięto dzisiaj")
-                : focusValues.length
+                : focusIsCardio
+                  ? focusCardio?.completed
+                    ? t(
+                        "Cardio · erledigt",
+                        "Cardio · done",
+                        "Cardio · ukończone",
+                      )
+                    : "Cardio"
+                  : focusValues.length
                   ? `${t(
                       `Satz ${focusSetIndex + 1} von ${focusValues.length}`,
                       `Set ${focusSetIndex + 1} of ${focusValues.length}`,
@@ -2171,6 +2431,20 @@ export default function ActiveWorkoutScreen() {
                   </Text>
                 </MotionPressable>
               </View>
+            ) : focusIsCardio && focusCardio ? (
+              <ActiveCardio
+                key={focusExercise.id}
+                exercise={focusExercise}
+                value={focusCardio}
+                previous={lastCardio.current[focusExercise.id]}
+                now={clockNow}
+                disabled={finishing || aborting}
+                onChange={(patch) => changeCardio(focusExercise.id, patch)}
+                onToggle={() => toggleCardio(focusExercise.id)}
+                onComplete={() => completeCardio(focusExercise.id)}
+                onSkip={() => toggleExerciseSkipped(focusExercise.id)}
+                onInputFocusChange={onInputFocusChange}
+              />
             ) : focusValue ? (
               <>
                 <Animated.View
@@ -2623,19 +2897,27 @@ export default function ActiveWorkoutScreen() {
             const values = session.setValues[exercise.id] ?? [];
             const checks = session.completedSets[exercise.id] ?? [];
             const skipped = Boolean(session.skippedExercises[exercise.id]);
-            const done = checks.filter(Boolean).length;
+            const cardio = isCardioExercise(exercise);
+            const done = cardio
+              ? Number(Boolean(session.cardioValues?.[exercise.id]?.completed))
+              : checks.filter(Boolean).length;
+            const count = cardio ? 1 : values.length;
             const current = exerciseIndex === focusExerciseIndex;
-            const finished = !skipped && values.length > 0 && done >= values.length;
+            const finished = !skipped && count > 0 && done >= count;
             return (
               <MotionPressable
                 key={exercise.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: current }}
-                accessibilityLabel={t(
-                  `${exercise.name} öffnen, ${skipped ? "ausgelassen" : `${done} von ${values.length} Sätzen`}`,
-                  `Open ${exercise.name}, ${skipped ? "skipped" : `${done} of ${values.length} sets`}`,
-                  `Otwórz ${exercise.name}, ${skipped ? "pominięto" : `${done} z ${values.length} serii`}`,
-                )}
+                accessibilityLabel={
+                  cardio
+                    ? `${exercise.name}, Cardio, ${skipped ? t("ausgelassen", "skipped", "pominięte") : finished ? t("erledigt", "done", "ukończone") : t("offen", "open", "otwarte")}`
+                    : t(
+                        `${exercise.name} öffnen, ${skipped ? "ausgelassen" : `${done} von ${values.length} Sätzen`}`,
+                        `Open ${exercise.name}, ${skipped ? "skipped" : `${done} of ${values.length} sets`}`,
+                        `Otwórz ${exercise.name}, ${skipped ? "pominięto" : `${done} z ${values.length} serii`}`,
+                      )
+                }
                 onPress={() => focusExerciseAt(exerciseIndex)}
                 style={({ pressed }) => ({
                   minHeight: 52,
@@ -2681,7 +2963,16 @@ export default function ActiveWorkoutScreen() {
                 >
                   {skipped
                     ? t("Ausgelassen", "Skipped", "Pominięto")
-                    : `${done}/${values.length}`}
+                    : cardio
+                      ? finished
+                        ? t("Erledigt", "Done", "Gotowe")
+                        : formatWorkoutClock(
+                            elapsedCardioSeconds(
+                              session.cardioValues?.[exercise.id],
+                              clockNow,
+                            ),
+                          )
+                      : `${done}/${values.length}`}
                 </Text>
               </MotionPressable>
             );

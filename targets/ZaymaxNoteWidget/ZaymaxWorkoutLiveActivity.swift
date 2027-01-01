@@ -18,6 +18,7 @@ private struct WorkoutActivityModel {
     let isStale: Bool
 
     var setText: String {
+        if state.exerciseKind == "cardio" { return "Cardio" }
         let label = localizedLabel(attributes.setLabel, "activity.set")
         return "\(label) \(max(1, state.setNumber))/\(max(1, state.setCount))"
     }
