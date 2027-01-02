@@ -12,13 +12,13 @@ const EVENTS = {
   setComplete: {
     file: "set-complete",
     duration: 0.22,
-    peak: 0.24,
+    peak: 0.52,
     notes: [[0.006, 0, 0.184, 1]],
   },
   improvement: {
     file: "improvement",
     duration: 0.46,
-    peak: 0.28,
+    peak: 0.58,
     notes: [
       [0.006, 0, 0.18, 0.78],
       [0.178, 4, 0.235, 1],
@@ -27,7 +27,7 @@ const EVENTS = {
   restComplete: {
     file: "rest-complete",
     duration: 0.64,
-    peak: 0.32,
+    peak: 0.66,
     // Two unhurried pulses at the same pitch; the silence between them makes
     // this a gentle reminder without needing a sharp transient or high note.
     notes: [
@@ -38,7 +38,7 @@ const EVENTS = {
   workoutComplete: {
     file: "workout-complete",
     duration: 0.96,
-    peak: 0.34,
+    peak: 0.72,
     notes: [
       [0.006, 0, 0.25, 0.74],
       [0.24, 4, 0.27, 0.8],
@@ -121,8 +121,8 @@ function synthesize(theme, event) {
   }
   let peak = 0;
   for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-  // Keep headroom and an event hierarchy at the source, including OS reminder
-  // playback. The foreground player's volume is an additional user-safe gain.
+  // Keep a small clip-safe headroom and the event hierarchy at the source,
+  // including OS reminder playback. Foreground playback applies APP_SOUND_VOLUME.
   const scale = peak > 0 ? score.peak / peak : 1;
   const dataLength = samples.length * 2;
   const wav = Buffer.alloc(44 + dataLength);

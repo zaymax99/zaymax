@@ -1,6 +1,9 @@
 import ExpoModulesCore
 import Foundation
 import WidgetKit
+#if canImport(WatchConnectivity)
+import WatchConnectivity
+#endif
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
@@ -26,6 +29,16 @@ public final class ZaymaxWidgetBridgeModule: Module {
 
     Function("reloadWidget") { (kind: String) in
       WidgetCenter.shared.reloadTimelines(ofKind: kind)
+    }
+
+    // MARK: Apple Watch workout mirror (WatchConnectivity)
+
+    Function("updateWatchWorkout") { (payloadJson: String) in
+      ZaymaxWatchWorkoutBridge.shared.send(payloadJson)
+    }
+
+    Function("endWatchWorkout") {
+      ZaymaxWatchWorkoutBridge.shared.send(nil)
     }
 
     // MARK: Workout Live Activity (ActivityKit, iOS 16.2+)
@@ -229,4 +242,70 @@ private enum ZaymaxWorkoutActivityController {
   }
 }
 
+#endif
+
+#if canImport(WatchConnectivity)
+private final class ZaymaxWatchWorkoutBridge: NSObject, WCSessionDelegate {
+  static let shared = ZaymaxWatchWorkoutBridge()
+  private var pending: [String: Any] = ["active": false]
+
+  private override init() {
+    super.init()
+    activate()
+  }
+
+  private func activate() {
+    guard WCSession.isSupported() else { return }
+    let session = WCSession.default
+    if session.delegate == nil {
+      session.delegate = self
+    }
+    if session.activationState != .activated {
+      session.activate()
+    }
+  }
+
+  func send(_ payloadJson: String?) {
+    activate()
+    if let payloadJson,
+      let data = payloadJson.data(using: .utf8),
+      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    {
+      pending = object
+    } else {
+      pending = ["active": false]
+    }
+    guard WCSession.isSupported() else { return }
+    let session = WCSession.default
+    guard session.activationState == .activated else { return }
+    try? session.updateApplicationContext(pending)
+    if session.isReachable {
+      session.sendMessage(pending, replyHandler: nil, errorHandler: nil)
+    }
+  }
+
+  func session(
+    _ session: WCSession,
+    activationDidCompleteWith activationState: WCSessionActivationState,
+    error: Error?
+  ) {
+    if activationState == .activated {
+      try? session.updateApplicationContext(pending)
+    }
+  }
+
+  func sessionDidBecomeInactive(_ session: WCSession) {}
+
+  func sessionDidDeactivate(_ session: WCSession) {
+    session.activate()
+  }
+}
+#else
+private enum ZaymaxWatchWorkoutBridge {
+  static let shared = ZaymaxWatchWorkoutBridgeFallback()
+}
+
+private struct ZaymaxWatchWorkoutBridgeFallback {
+  func send(_ payloadJson: String?) {}
+}
 #endif

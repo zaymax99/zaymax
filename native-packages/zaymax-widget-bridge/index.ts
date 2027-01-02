@@ -15,6 +15,9 @@ export type ZaymaxWidgetBridgeModule = NativeModule & {
     stateJson: string,
   ): Promise<"updated" | "missing" | "unsupported">;
   endWorkoutActivity?(sessionId: string | null): Promise<number>;
+  // Apple Watch mirror. Optional on binaries built before Watch support.
+  updateWatchWorkout?(payloadJson: string): void;
+  endWatchWorkout?(): void;
 };
 
 export function getZaymaxWidgetBridge(): ZaymaxWidgetBridgeModule | null {
