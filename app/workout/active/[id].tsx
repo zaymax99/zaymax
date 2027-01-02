@@ -36,7 +36,6 @@ import { GlassMaterial } from "@/components/glass-material";
 import { Alert } from "@/lib/app-alert";
 import { GlassButton } from "@/components/glass-button";
 import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
-import { ScrollEdgeFade } from "@/components/scroll-edge-fade";
 import { MotionPressable } from "@/components/motion-pressable";
 import {
   easeOut,
@@ -1857,109 +1856,125 @@ export default function ActiveWorkoutScreen() {
 
   return (
     <ScreenContainer className="px-5" containerClassName="bg-background">
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: restDockClearance }}
-        scrollIndicatorInsets={{ bottom: restDockClearance }}
-        // The glass header floats; the workout scrolls beneath it.
-        stickyHeaderIndices={[0]}
+      <View
+        testID="active-header"
+        style={{
+          backgroundColor: ZAYMAX_DESIGN.colors.background,
+          paddingBottom: 8,
+          zIndex: 2,
+        }}
       >
         <View
-          testID="active-header"
+          testID="active-header-row"
           style={{
             paddingTop: 12,
             paddingBottom: 4,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            zIndex: 2,
           }}
         >
-          <ScrollEdgeFade />
-          <GlassButton
-            accessibilityLabel={t("Zurück", "Back")}
-            onPress={() => {
-              hapticTap();
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace("/");
-              }
-            }}
-            surfaceStyle={{ width: 44, height: 44 }}
-          >
-            <IconSymbol
-              name="chevron.left"
-              size={20}
-              color={colors.foreground}
-            />
-          </GlassButton>
-          <LiquidGlassSurface
-            style={{
-              flex: 1,
-              minWidth: 0,
-              minHeight: 44,
-              paddingHorizontal: 14,
-              paddingVertical: 4,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text
-              numberOfLines={1}
+          <View style={{ width: 44, height: 44, flexShrink: 0 }}>
+            <GlassButton
+              accessibilityLabel={t("Zurück", "Back")}
+              onPress={() => {
+                hapticTap();
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace("/");
+                }
+              }}
+              surfaceStyle={{ width: 44, height: 44 }}
+            >
+              <IconSymbol
+                name="chevron.left"
+                size={20}
+                color={colors.foreground}
+              />
+            </GlassButton>
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <LiquidGlassSurface
               style={{
-                ...ZAYMAX_DESIGN.typography.body,
-                fontWeight: "600",
-                color: colors.foreground,
+                width: "100%",
+                minHeight: 44,
+                paddingHorizontal: 14,
+                paddingVertical: 4,
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
-              {workout.title}
-            </Text>
-            <Text
-              testID="active-exercise-position"
-              style={{
-                ...ZAYMAX_DESIGN.typography.caption,
-                color: colors.muted,
-              }}
-            >
-              {t(
-                `Übung ${focusExerciseIndex + 1} von ${exerciseCount}`,
-                `Exercise ${focusExerciseIndex + 1} of ${exerciseCount}`,
-                `Ćwiczenie ${focusExerciseIndex + 1} z ${exerciseCount}`,
+              <Text
+                numberOfLines={1}
+                style={{
+                  ...ZAYMAX_DESIGN.typography.body,
+                  fontWeight: "600",
+                  color: colors.foreground,
+                  maxWidth: "100%",
+                }}
+              >
+                {workout.title}
+              </Text>
+              <Text
+                testID="active-exercise-position"
+                numberOfLines={1}
+                style={{
+                  ...ZAYMAX_DESIGN.typography.caption,
+                  color: colors.muted,
+                  maxWidth: "100%",
+                }}
+              >
+                {t(
+                  `Übung ${focusExerciseIndex + 1} von ${exerciseCount}`,
+                  `Exercise ${focusExerciseIndex + 1} of ${exerciseCount}`,
+                  `Ćwiczenie ${focusExerciseIndex + 1} z ${exerciseCount}`,
+                )}
+              </Text>
+            </LiquidGlassSurface>
+          </View>
+          <View style={{ flexShrink: 0, minWidth: 76, height: 44 }}>
+            <LiquidGlassSurface
+              accessible
+              accessibilityLabel={t(
+                `Trainingszeit ${formatWorkoutClock(workoutElapsedSeconds)}`,
+                `Workout time ${formatWorkoutClock(workoutElapsedSeconds)}`,
+                `Czas treningu ${formatWorkoutClock(workoutElapsedSeconds)}`,
               )}
-            </Text>
-          </LiquidGlassSurface>
-          <LiquidGlassSurface
-            accessible
-            accessibilityLabel={t(
-              `Trainingszeit ${formatWorkoutClock(workoutElapsedSeconds)}`,
-              `Workout time ${formatWorkoutClock(workoutElapsedSeconds)}`,
-              `Czas treningu ${formatWorkoutClock(workoutElapsedSeconds)}`,
-            )}
-            style={{
-              minWidth: 64,
-              height: 44,
-              paddingHorizontal: 12,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text
               style={{
-                ...ZAYMAX_DESIGN.typography.caption,
-                fontWeight: "600",
-                color: ZAYMAX_DESIGN.colors.accent,
-                fontVariant: ["tabular-nums"],
+                width: "100%",
+                minWidth: 76,
+                height: 44,
+                paddingHorizontal: 12,
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
-              {formatWorkoutClock(workoutElapsedSeconds)}
-            </Text>
-          </LiquidGlassSurface>
+              <Text
+                numberOfLines={1}
+                style={{
+                  ...ZAYMAX_DESIGN.typography.caption,
+                  fontWeight: "600",
+                  color: ZAYMAX_DESIGN.colors.accent,
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {formatWorkoutClock(workoutElapsedSeconds)}
+              </Text>
+            </LiquidGlassSurface>
+          </View>
         </View>
+      </View>
 
+      <ScrollView
+        style={{ flex: 1 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: restDockClearance }}
+        scrollIndicatorInsets={{ bottom: restDockClearance }}
+      >
         <View
           accessible
           accessibilityRole="progressbar"
@@ -1969,7 +1984,7 @@ export default function ActiveWorkoutScreen() {
             `${completedCount} z ${totalSets} serii ukończono`,
           )}
           style={{
-            marginTop: 16,
+            marginTop: 8,
             height: 4,
             overflow: "hidden",
             borderRadius: ZAYMAX_DESIGN.radius.round,
@@ -2080,6 +2095,7 @@ export default function ActiveWorkoutScreen() {
               <Text
                 testID="active-exercise-name"
                 accessibilityRole="header"
+                numberOfLines={2}
                 style={{
                   ...ZAYMAX_DESIGN.typography.pageTitle,
                   fontSize: 24,
@@ -2087,6 +2103,7 @@ export default function ActiveWorkoutScreen() {
                   color: colors.foreground,
                   flex: 1,
                   minWidth: 0,
+                  paddingHorizontal: 4,
                   textAlign: "center",
                 }}
               >
