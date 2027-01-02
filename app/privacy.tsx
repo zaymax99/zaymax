@@ -14,7 +14,7 @@ import { hapticTap } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
 
 const POLICY_VERSION = "28.09.2026";
-const APP_VERSION = Constants.expoConfig?.version ?? "1.0.3";
+const APP_VERSION = Constants.expoConfig?.version ?? "1.0.5";
 
 export default function PrivacyScreen() {
   const colors = useColors("dark");
@@ -138,8 +138,9 @@ export default function PrivacyScreen() {
         >
           <Bullet colors={colors}>
             {t(
-              "Workouts, Übungen, Sätze, Gewicht und Wiederholungen",
-              "Workouts, exercises, sets, weight and repetitions",
+              "Workouts, Übungen, Sätze, Gewicht und Wiederholungen sowie Cardio-Dauer, optionale Strecke, Tempo und Steigung",
+              "Workouts, exercises, sets, weight and repetitions, plus cardio duration, optional distance, speed and incline",
+              "Treningi, ćwiczenia, serie, ciężar i powtórzenia oraz czas cardio, opcjonalny dystans, prędkość i nachylenie",
             )}
           </Bullet>
           <Bullet colors={colors}>

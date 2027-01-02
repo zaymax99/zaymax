@@ -174,10 +174,15 @@ function qualifyingCompletion(
       (exercise) =>
         exercise &&
         !exercise.skipped &&
-        Array.isArray(exercise.sets) &&
-        exercise.sets.some(
-          (set) => set && Number.isFinite(set.reps) && set.reps > 0,
-        ),
+        (exercise.kind === "cardio"
+          ? !!exercise.cardio &&
+            Number.isFinite(exercise.cardio.durationSeconds) &&
+            exercise.cardio.durationSeconds > 0 &&
+            exercise.cardio.durationSeconds <= 86400
+          : Array.isArray(exercise.sets) &&
+            exercise.sets.some(
+              (set) => set && Number.isFinite(set.reps) && set.reps > 0,
+            )),
     )
   )
     return null;

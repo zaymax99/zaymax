@@ -53,6 +53,8 @@ export function createWorkoutDuplicate(
     exercises: source.exercises.map((exercise) => ({
       id: newId(),
       name: exercise.name,
+      ...(exercise.kind ? { kind: exercise.kind } : {}),
+      ...(exercise.cardio ? { cardio: { ...exercise.cardio } } : {}),
       sets: exercise.sets,
       reps: exercise.reps,
       repsPerSet: [...exercise.repsPerSet],

@@ -13,6 +13,7 @@ import Foundation
 struct ZaymaxWorkoutActivityAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable {
         var exerciseName: String
+        var exerciseKind: String?
         /// 1-based number of the focused set.
         var setNumber: Int
         var setCount: Int

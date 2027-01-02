@@ -357,6 +357,15 @@ function button(host: ScreenHost, text: string) {
   if (!node?.props.onPress) throw new Error(`Missing button: ${text}`);
   return node.props.onPress;
 }
+function completeFocusedSet(host: ScreenHost) {
+  const node = nodes(host.tree).find(
+    (item) => item.props.accessibilityRole === "checkbox",
+  );
+  const complete = node?.props.onComplete;
+  if (typeof complete !== "function")
+    throw new Error("Missing hold-to-complete control");
+  complete();
+}
 
 function restTimer(host: ScreenHost) {
   const timer = nodes(host.tree).find(
@@ -512,10 +521,7 @@ describe("active workout asynchronous safety", () => {
       );
       const host = new ScreenHost();
       await host.settle();
-      if (action === "check")
-        nodes(host.tree).find(
-          (node) => node.props.accessibilityRole === "checkbox",
-        )!.props.onPress!();
+      if (action === "check") completeFocusedSet(host);
       else
         nodes(host.tree).find(
           (node) => node.props.testID === "active-skip-exercise",
@@ -761,10 +767,7 @@ describe("active workout asynchronous safety", () => {
   it("checks the latest set selection when Finish follows an uncheck before rerender", async () => {
     const host = new ScreenHost();
     await host.settle();
-    const checkbox = nodes(host.tree).find(
-      (node) => node.props.accessibilityRole === "checkbox",
-    )!;
-    checkbox.props.onPress!();
+    completeFocusedSet(host);
     button(host, "Workout beenden")();
     expect(mocks.alert).toHaveBeenCalledWith(
       "Workout noch nicht fertig",
@@ -1358,9 +1361,7 @@ describe("active workout asynchronous safety", () => {
       nodes(host.tree).some((node) => node.type === "WorkoutRestDock"),
     ).toBe(false);
     expect(textOf(host.tree)).not.toContain("Pause starten");
-    nodes(host.tree).find(
-      (node) => node.props.accessibilityRole === "checkbox",
-    )!.props.onPress!();
+    completeFocusedSet(host);
     await host.settle();
     const saved = JSON.parse(
       storage.get("zaymax.active-session.v1")!,
@@ -1387,9 +1388,7 @@ describe("active workout asynchronous safety", () => {
     await host.settle();
     expect(mocks.sound).not.toHaveBeenCalled();
     for (let i = 0; i < 3; i++) {
-      nodes(host.tree).find(
-        (node) => node.props.accessibilityRole === "checkbox",
-      )!.props.onPress!();
+      completeFocusedSet(host);
       await host.settle();
     }
     expect(mocks.sound).toHaveBeenCalledOnce();
@@ -1473,9 +1472,7 @@ describe("active workout asynchronous safety", () => {
     // Focus mode exposes one checkbox for the focused set and advances to the
     // next open set after each completion, so two presses complete both sets.
     for (let index = 0; index < 2; index++) {
-      nodes(host.tree)
-        .find((node) => node.props.accessibilityRole === "checkbox")!
-        .props.onPress!();
+      completeFocusedSet(host);
       await host.settle();
     }
     expect(mocks.sound.mock.calls.map((call) => call[0])).toEqual([

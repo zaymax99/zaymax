@@ -11,7 +11,7 @@ describe("rest dock while editing numbers", () => {
     expect(active).toContain("hidden={editingNumbers}");
     expect(
       active.match(/onInputFocusChange=\{onInputFocusChange\}/g),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(active).toContain("onInputFocusChange(fieldId, true)");
     expect(active).toContain("onInputFocusChange(fieldId, false)");
     expect(active).not.toContain("keyboardOffset");

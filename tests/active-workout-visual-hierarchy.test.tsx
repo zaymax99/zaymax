@@ -108,6 +108,8 @@ vi.mock("react-native-reanimated", async () => {
     default: { View, Text },
     FadeInDown: transition,
     Layout: transition,
+    Easing: { linear: "linear", cubic: "cubic", out: (value: unknown) => value },
+    cancelAnimation: vi.fn(),
     useSharedValue: (value: unknown) => ({ value }),
     useAnimatedStyle: () => ({}),
     withDelay: vi.fn(),
@@ -363,7 +365,7 @@ describe("active workout visual hierarchy", () => {
       });
       expect(props.role).toBe("checkbox");
       expect(props["aria-checked"]).toBe(checked);
-      expect(checkbox.props.accessibilityState).toEqual({ checked });
+      expect(checkbox.props.accessibilityState).toMatchObject({ checked });
     },
   );
 
@@ -435,24 +437,46 @@ describe("active workout visual hierarchy", () => {
       expect(inputs[1].props.value).toBe(
         language === "en" ? "4999.99" : "4999,99",
       );
-      // One gold completion toggle for the focused set with dark text.
+      // Dark hold-to-complete control; gold fill is a child overlay.
       const complete = byId("active-complete-set");
       expect(complete).toHaveLength(1);
       expect(complete[0].props.accessibilityRole).toBe("checkbox");
       expect(complete[0].style.backgroundColor).toBe(
-        ZAYMAX_DESIGN.colors.action,
+        ZAYMAX_DESIGN.colors.surfaceRaised,
       );
       expect(Number(complete[0].style.minHeight)).toBeGreaterThanOrEqual(44);
+      expect(byId("active-complete-set-fill")[0].style.backgroundColor).toBe(
+        ZAYMAX_DESIGN.colors.gold,
+      );
       expect(byId("active-set-chips")).toHaveLength(1);
     },
   );
+  it("keeps the workout header in one opaque row and the exercise title clear of the arrows", () => {
+    runtime.width = 320;
+    const html = render();
+    expect(html).toContain(workoutTitle.replace("&", "&amp;"));
+    expect(html).toContain(exerciseName);
+
+    const header = byId("active-header")[0];
+    const row = byId("active-header-row")[0];
+    expect(header.style.backgroundColor).toBe(ZAYMAX_DESIGN.colors.background);
+    expect(header.style.flexDirection).toBeUndefined();
+    expect(row.style.flexDirection).toBe("row");
+    expect(row.style.alignItems).toBe("center");
+
+    const title = byId("active-exercise-name")[0];
+    expect(title.props.numberOfLines).toBe(2);
+    expect(title.style.flex).toBe(1);
+    expect(title.style.minWidth).toBe(0);
+  });
+
   it("keeps success distinct and the skipped exercise directly reversible", () => {
     render({ checked: true });
     expect(byId("active-set-surface")[0].style.backgroundColor).toBe(
       ZAYMAX_DESIGN.colors.successSoft,
     );
     const reopen = byId("active-complete-set")[0];
-    expect(reopen.props.accessibilityState).toEqual({ checked: true });
+    expect(reopen.props.accessibilityState).toMatchObject({ checked: true });
     expect(reopen.style.backgroundColor).not.toBe(ZAYMAX_DESIGN.colors.action);
     render({ skipped: true });
     const skip = byId("active-skip-exercise")[0];

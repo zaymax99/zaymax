@@ -18,8 +18,13 @@ private struct WorkoutActivityModel {
     let isStale: Bool
 
     var setText: String {
+        if state.exerciseKind == "cardio" { return "Cardio" }
         let label = localizedLabel(attributes.setLabel, "activity.set")
         return "\(label) \(max(1, state.setNumber))/\(max(1, state.setCount))"
+    }
+
+    var exerciseProgress: String {
+        "\(max(1, state.exerciseNumber))/\(max(1, state.exerciseCount))"
     }
 
     var restLabel: String { localizedLabel(attributes.restLabel, "activity.rest") }
@@ -61,6 +66,7 @@ private func formatSeconds(_ seconds: Int) -> String {
 private struct WorkoutActivityClock: View {
     let model: WorkoutActivityModel
     let size: CGFloat
+    var dimmed: Bool = false
 
     var body: some View {
         Group {
@@ -69,7 +75,7 @@ private struct WorkoutActivityClock: View {
                     .foregroundColor(activityGold)
             } else if let paused = model.pausedSeconds {
                 Text(formatSeconds(paused))
-                    .foregroundColor(activityMuted)
+                    .foregroundColor(dimmed ? .white : activityMuted)
             } else if model.restIsOver {
                 Text(model.restDoneLabel)
                     .foregroundColor(activityGold)
@@ -103,14 +109,15 @@ private struct WorkoutActivityStatusLine: View {
 @available(iOS 16.1, *)
 private struct WorkoutLockScreenView: View {
     let model: WorkoutActivityModel
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: luminanceReduced ? 8 : 10) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     WorkoutActivityStatusLine(model: model)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundColor(activityMuted)
+                        .foregroundColor(luminanceReduced ? .white : activityMuted)
                         .lineLimit(1)
                     Text(model.state.exerciseName)
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
@@ -123,7 +130,7 @@ private struct WorkoutLockScreenView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                WorkoutActivityClock(model: model, size: 40)
+                WorkoutActivityClock(model: model, size: 40, dimmed: luminanceReduced)
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 150, alignment: .trailing)
             }
@@ -138,8 +145,65 @@ private struct WorkoutLockScreenView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.vertical, luminanceReduced ? 12 : 16)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Compact Watch Smart Stack / supplemental family. High contrast, no overlap.
+@available(iOS 18.0, *)
+private struct WorkoutWatchActivityView: View {
+    let model: WorkoutActivityModel
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(model.state.exerciseName)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(model.setText)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundColor(activityGold)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                WorkoutActivityClock(model: model, size: 16, dimmed: luminanceReduced)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+@available(iOS 16.1, *)
+private struct WorkoutActivityFamilyView: View {
+    let model: WorkoutActivityModel
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            WorkoutActivityFamilySwitch(model: model)
+        } else {
+            WorkoutLockScreenView(model: model)
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct WorkoutActivityFamilySwitch: View {
+    let model: WorkoutActivityModel
+    @Environment(\.activityFamily) private var activityFamily
+
+    var body: some View {
+        switch activityFamily {
+        case .small:
+            WorkoutWatchActivityView(model: model)
+        default:
+            WorkoutLockScreenView(model: model)
+        }
     }
 }
 
@@ -157,10 +221,10 @@ private func makeModel(
 @available(iOS 16.1, *)
 struct ZaymaxWorkoutLiveActivity: Widget {
     var body: some WidgetConfiguration {
-        ActivityConfiguration(for: ZaymaxWorkoutActivityAttributes.self) { context in
+        let configuration = ActivityConfiguration(for: ZaymaxWorkoutActivityAttributes.self) { context in
             let model = makeModel(context)
-            WorkoutLockScreenView(model: model)
-                .activityBackgroundTint(activityInk.opacity(0.94))
+            WorkoutActivityFamilyView(model: model)
+                .activityBackgroundTint(activityInk)
                 .activitySystemActionForegroundColor(activityGold)
                 .widgetURL(model.deepLink)
         } dynamicIsland: { context in
@@ -196,6 +260,12 @@ struct ZaymaxWorkoutLiveActivity: Widget {
                         .progressViewStyle(.linear)
                         .tint(activityGold)
                         .padding(.horizontal, 4)
+                    } else {
+                        Text(model.exerciseProgress)
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundColor(activityMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
                     }
                 }
             } compactLeading: {
@@ -223,5 +293,9 @@ struct ZaymaxWorkoutLiveActivity: Widget {
             .widgetURL(model.deepLink)
             .keylineTint(activityGold)
         }
+        if #available(iOS 18.0, *) {
+            return configuration.supplementalActivityFamilies([.small])
+        }
+        return configuration
     }
 }

@@ -6,7 +6,7 @@ const appGroupIdentifier = `group.${bundleIdentifier}`;
 const config: ExpoConfig = {
   name: "Zaymax",
   slug: "zaymax",
-  version: "1.0.3",
+  version: "1.0.5",
   orientation: "portrait",
   icon: "./assets/images/icon.png",
   scheme: "zaymax",

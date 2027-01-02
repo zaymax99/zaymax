@@ -14,6 +14,15 @@ const nonNegative = z.number().finite().nonnegative();
 const reps = nonNegative.int();
 const weight = nonNegative;
 const setCount = z.number().int().min(1).max(20);
+const cardio = z
+  .object({
+    durationSeconds: nonNegative.max(86400),
+    distanceKm: nonNegative.max(1000).optional(),
+    inclinePercent: nonNegative.max(100).optional(),
+    speedKmh: nonNegative.max(60).optional(),
+  })
+  .passthrough();
+const exerciseKind = z.enum(["strength", "cardio"]).optional();
 const uniqueIds = <T extends { id: string }>(items: T[]) =>
   new Set(items.map((item) => item.id)).size === items.length;
 
@@ -23,6 +32,8 @@ const exercise = z
   .object({
     id,
     name: z.string(),
+    kind: exerciseKind,
+    cardio: cardio.optional(),
     sets: setCount.optional(),
     reps: reps.optional(),
     repsPerSet: z.array(reps).max(20).optional(),
@@ -72,6 +83,9 @@ const history = z
         durationSeconds: nonNegative.optional(),
         totalVolumeKg: nonNegative.optional(),
         completedSetCount: nonNegative.int().optional(),
+        completedCardioCount: nonNegative.int().optional(),
+        cardioDurationSeconds: nonNegative.optional(),
+        cardioDistanceKm: nonNegative.optional(),
         improvementCount: nonNegative.int().optional(),
         personalBestCount: nonNegative.int().optional(),
         effort: z.enum(["leicht", "gut", "hart"]).optional(),
@@ -80,6 +94,8 @@ const history = z
             .object({
               exerciseId: id,
               name: z.string(),
+              kind: exerciseKind,
+              cardio: cardio.optional(),
               skipped: z.boolean().optional(),
               sets: z.array(historySet),
             })
@@ -109,6 +125,15 @@ const session = z
     workoutId: id,
     startedAt: date,
     activeElapsedSeconds: nonNegative.optional(),
+    cardioValues: z
+      .record(
+        z.string(),
+        cardio.extend({
+          startedAt: date.optional(),
+          completed: z.boolean().optional(),
+        }),
+      )
+      .optional(),
     skippedExercises: z.record(z.string(), z.boolean()).optional(),
     completedSets: z
       .record(z.string(), z.array(z.boolean()).max(20))

@@ -6,7 +6,9 @@ import {
 } from "@/native-packages/zaymax-widget-bridge";
 
 /**
- * iOS Live Activity for the running workout (Lock Screen + Dynamic Island).
+ * iOS Live Activity for the running workout (Lock Screen, Always On Display,
+ * Dynamic Island, and the Apple Watch Smart Stack). The same state is mirrored
+ * to the Zaymax Watch app over WatchConnectivity.
  *
  * Everything here is best effort: on web/Android, on iOS < 16.2, on binaries
  * built before the native functions existed, or when the user turned Live
@@ -48,6 +50,7 @@ export type WorkoutActivitySession = WorkoutActivityIdentity & {
 };
 
 export type WorkoutActivityState = {
+  exerciseKind?: "strength" | "cardio";
   exerciseName: string;
   /** 1-based set number of the focused set. */
   setNumber: number;
@@ -64,6 +67,7 @@ export type WorkoutActivityState = {
 };
 
 type NativeStatePayload = {
+  exerciseKind?: "cardio";
   exerciseName: string;
   setNumber: number;
   setCount: number;
@@ -121,6 +125,9 @@ export function toNativeWorkoutActivityState(
 
   return {
     exerciseName: cleanText(state.exerciseName, "—"),
+    ...(state.exerciseKind === "cardio"
+      ? { exerciseKind: "cardio" as const }
+      : {}),
     setNumber: Math.min(positiveInt(state.setNumber, 1), setCount),
     setCount,
     exerciseNumber: Math.min(
@@ -141,6 +148,49 @@ export function toNativeWorkoutActivityState(
 // start it depends on, and an end always wins over earlier updates.
 let queue: Promise<unknown> = Promise.resolve();
 const lastStateBySession = new Map<string, string>();
+let lastWatchSession: WorkoutActivitySession | null = null;
+
+function watchPayload(
+  session: WorkoutActivitySession,
+  state: WorkoutActivityState,
+) {
+  const nativeState = toNativeWorkoutActivityState(state);
+  const labels = session.labels ?? {};
+  return {
+    active: true,
+    workoutName: cleanText(session.workoutName),
+    startedAtMs: toEpochMs(session.startedAt),
+    setLabel: cleanText(labels.set),
+    restLabel: cleanText(labels.rest),
+    restDoneLabel: cleanText(labels.restDone),
+    exerciseName: nativeState.exerciseName,
+    setNumber: nativeState.setNumber,
+    setCount: nativeState.setCount,
+    exerciseNumber: nativeState.exerciseNumber,
+    exerciseCount: nativeState.exerciseCount,
+    restEndsAtMs: nativeState.restEndsAtMs,
+    restPausedSeconds: nativeState.restPausedSeconds,
+  };
+}
+
+function syncWatchWorkout(
+  session: WorkoutActivitySession | null,
+  state?: WorkoutActivityState,
+) {
+  if (Platform.OS !== "ios") return;
+  try {
+    const bridge = getZaymaxWidgetBridge();
+    if (!session || !state) {
+      lastWatchSession = null;
+      bridge?.endWatchWorkout?.();
+      return;
+    }
+    lastWatchSession = session;
+    bridge?.updateWatchWorkout?.(JSON.stringify(watchPayload(session, state)));
+  } catch {
+    // Watch mirroring is optional and must never interrupt the workout.
+  }
+}
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
   const run = queue.then(task, task);
@@ -196,6 +246,7 @@ export function startWorkoutActivity(
   state: WorkoutActivityState,
 ): Promise<WorkoutActivityStatus> {
   return enqueue(async () => {
+    syncWatchWorkout(session, state);
     const bridge = getActivityBridge();
     if (typeof bridge === "string") return bridge;
     const sessionId = workoutActivitySessionId(session);
@@ -241,6 +292,7 @@ export function updateWorkoutActivity(
   state: WorkoutActivityState,
 ): Promise<WorkoutActivityStatus> {
   return enqueue(async () => {
+    if (lastWatchSession) syncWatchWorkout(lastWatchSession, state);
     const bridge = getActivityBridge();
     if (typeof bridge === "string") return bridge;
     const sessionId = workoutActivitySessionId(session);
@@ -268,6 +320,7 @@ export function endWorkoutActivity(
   session?: WorkoutActivityIdentity | null,
 ): Promise<WorkoutActivityStatus> {
   return enqueue(async () => {
+    syncWatchWorkout(null);
     const bridge = getActivityBridge();
     if (typeof bridge === "string") return bridge;
     const sessionId = session ? workoutActivitySessionId(session) : null;
@@ -285,5 +338,6 @@ export function endWorkoutActivity(
 /** Test-only: reset the in-memory dedupe cache. */
 export function resetWorkoutActivityCacheForTests() {
   lastStateBySession.clear();
+  lastWatchSession = null;
   queue = Promise.resolve();
 }
