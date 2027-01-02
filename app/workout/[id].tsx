@@ -210,9 +210,9 @@ export default function WorkoutEditorScreen() {
       Alert.alert(
         t("Cardio-Werte prüfen", "Check cardio values", "Sprawdź dane cardio"),
         t(
-          "Bitte korrigiere die markierten Felder. Strecke und Steigung sind optional.",
-          "Please correct the marked fields. Distance and incline are optional.",
-          "Popraw zaznaczone pola. Dystans i nachylenie są opcjonalne.",
+          "Bitte korrigiere die markierten Felder. Strecke, Tempo und Steigung sind optional.",
+          "Please correct the marked fields. Distance, speed and incline are optional.",
+          "Popraw zaznaczone pola. Dystans, prędkość i nachylenie są opcjonalne.",
         ),
       );
       return;
@@ -916,9 +916,9 @@ function ExerciseCard({
           />
           <Text style={{ color: colors.muted, fontSize: 13, marginTop: 10 }}>
             {t(
-              "Ohne Zieldauer trainierst du mit der Stoppuhr. Strecke und Steigung sind optional.",
-              "Without a target time, use the stopwatch. Distance and incline are optional.",
-              "Bez docelowego czasu użyj stopera. Dystans i nachylenie są opcjonalne.",
+              "Ohne Zieldauer trainierst du mit der Stoppuhr. Strecke, Tempo und Steigung sind optional.",
+              "Without a target time, use the stopwatch. Distance, speed and incline are optional.",
+              "Bez docelowego czasu użyj stopera. Dystans, prędkość i nachylenie są opcjonalne.",
             )}
           </Text>
         </>

@@ -502,12 +502,14 @@ function cardio(host: ScreenHost) {
       completed?: boolean;
       distanceKm?: number;
       inclinePercent?: number;
+      speedKmh?: number;
     };
     now: number;
     onChange: (patch: {
       durationSeconds?: number;
       distanceKm?: number;
       inclinePercent?: number;
+      speedKmh?: number;
     }) => void;
     onToggle: () => void;
     onComplete: () => void;
@@ -619,6 +621,7 @@ describe("Cardio workout lifecycle", () => {
     cardio(host).onChange({
       durationSeconds: 1200,
       distanceKm: 2.4,
+      speedKmh: 9.5,
       inclinePercent: 5,
     });
     cardio(host).onComplete(); // same-frame input and completion must use the live ref
@@ -641,7 +644,12 @@ describe("Cardio workout lifecycle", () => {
           exerciseId: "run",
           kind: "cardio",
           sets: [],
-          cardio: { durationSeconds: 1200, distanceKm: 2.4, inclinePercent: 5 },
+          cardio: {
+            durationSeconds: 1200,
+            distanceKm: 2.4,
+            speedKmh: 9.5,
+            inclinePercent: 5,
+          },
         },
       ],
     });

@@ -51,7 +51,12 @@ it("keeps restored cardio goals separate from a running or completed performance
       },
     }),
   ).toEqual({
-    run: { durationSeconds: 600, distanceKm: 1, inclinePercent: undefined },
+    run: {
+      durationSeconds: 600,
+      distanceKm: 1,
+      inclinePercent: undefined,
+      speedKmh: undefined,
+    },
   });
 });
 
@@ -129,6 +134,7 @@ describe("cardio timer and input", () => {
     expect(createActiveCardioValue(cardio)).toEqual({
       durationSeconds: 0,
       inclinePercent: 5,
+      speedKmh: undefined,
     });
     expect(isPerformedCardio(createActiveCardioValue(cardio))).toBe(false);
   });
@@ -186,15 +192,31 @@ describe("cardio timer and input", () => {
     expect(
       validCardioValues({ durationSeconds: 60, inclinePercent: 101 }),
     ).toBe(false);
+    expect(validCardioValues({ durationSeconds: 60, speedKmh: 61 })).toBe(
+      false,
+    );
+    expect(validCardioValues({ durationSeconds: 60, speedKmh: 9.5 })).toBe(
+      true,
+    );
     expect(validCardioValues({ durationSeconds: 0 })).toBe(true);
+  });
+  it("accepts typed speed with a decimal comma and keeps it optional", () => {
+    expect(parseCardioInput("9,5", true)).toBe(9.5);
+    expect(parseCardioInput("", true)).toBeUndefined();
+    expect(Number.isNaN(parseCardioInput("9,5,1"))).toBe(true);
   });
   it("formats localized optional metrics without made-up zeroes", () => {
     expect(
       formatCardioValues(
-        { durationSeconds: 1200, distanceKm: 2.4, inclinePercent: 5 },
+        {
+          durationSeconds: 1200,
+          distanceKm: 2.4,
+          speedKmh: 9.5,
+          inclinePercent: 5,
+        },
         "de-DE",
       ),
-    ).toBe("20:00 min · 2,4 km · 5 %");
+    ).toBe("20:00 min · 2,4 km · 9,5 km/h · 5 %");
     expect(formatCardioValues({ durationSeconds: 30 })).toBe("0:30 min");
   });
 });
@@ -316,6 +338,7 @@ describe("cardio persistence, summaries and streaks", () => {
       { durationSeconds: -1 },
       { durationSeconds: 60, distanceKm: "2" },
       { durationSeconds: 60, inclinePercent: 101 },
+      { durationSeconds: 60, speedKmh: 61 },
     ]) {
       expect(
         isValidBackupValue(

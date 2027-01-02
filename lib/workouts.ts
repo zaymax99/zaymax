@@ -16,6 +16,7 @@ export type CardioValues = {
   durationSeconds: number;
   distanceKm?: number;
   inclinePercent?: number;
+  speedKmh?: number;
 };
 export type ActiveCardioValue = CardioValues & {
   startedAt?: string;
