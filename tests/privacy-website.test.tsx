@@ -23,7 +23,7 @@ vi.mock("react-native", () => ({
   Linking: { openURL: mocks.openURL },
 }));
 vi.mock("expo-constants", () => ({
-  default: { expoConfig: { version: "1.0.3" } },
+  default: { expoConfig: { version: "1.0.5" } },
 }));
 vi.mock("expo-router", () => ({ useRouter: () => ({}) }));
 vi.mock("@/components/glass-material", () => ({

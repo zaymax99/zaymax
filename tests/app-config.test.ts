@@ -5,7 +5,7 @@ import packageMetadata from "../package.json";
 
 describe("App Store iOS configuration", () => {
   it("uses the next public release version", () => {
-    expect(config.version).toBe("1.0.3");
+    expect(config.version).toBe("1.0.5");
     expect(config.version).toBe(packageMetadata.version);
   });
 

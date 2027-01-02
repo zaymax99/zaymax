@@ -14,7 +14,7 @@ import { hapticTap } from "@/lib/haptics";
 import { useLanguage } from "@/lib/i18n";
 
 const POLICY_VERSION = "28.09.2026";
-const APP_VERSION = Constants.expoConfig?.version ?? "1.0.3";
+const APP_VERSION = Constants.expoConfig?.version ?? "1.0.5";
 
 export default function PrivacyScreen() {
   const colors = useColors("dark");

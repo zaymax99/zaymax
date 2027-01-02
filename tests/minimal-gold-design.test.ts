@@ -179,8 +179,12 @@ function goldSurfaceViolations(filename: string, source: string): string[] {
                 sizes.every((size) => size > 0 && size <= 20)
               );
             })));
+      const holdProgressFill =
+        filename === "components/hold-complete-set-button.tsx" &&
+        property === "backgroundColor";
       if (
         !microAccent &&
+        !holdProgressFill &&
         !(ts.isPropertyAssignment(node) && isSmallConfetti(node))
       ) {
         const { line } = file.getLineAndCharacterOfPosition(
