@@ -49,6 +49,7 @@ import {
 import { LiquidGlassSurface } from "@/components/liquid-glass-surface";
 import { ScrollEdgeFade } from "@/components/scroll-edge-fade";
 import { MotionPressable } from "@/components/motion-pressable";
+import { HoldCompleteSetButton } from "@/components/hold-complete-set-button";
 import {
   easeOut,
   popIn,
@@ -2722,47 +2723,28 @@ export default function ActiveWorkoutScreen() {
                   </MotionPressable>
                 </View>
 
-                <MotionPressable
+                <HoldCompleteSetButton
                   testID="active-complete-set"
-                  pressFeel="emphasis"
                   accessibilityRole="checkbox"
-                  accessibilityState={{ checked: focusChecked }}
-                  aria-checked={focusChecked}
+                  checked={focusChecked}
+                  disabled={aborting || finishing}
+                  label={
+                    focusChecked
+                      ? t("Satz wieder öffnen", "Reopen set", "Otwórz serię ponownie")
+                      : t("Satz fertig", "Set done", "Seria gotowa")
+                  }
                   accessibilityLabel={t(
                     `Satz ${focusSetIndex + 1} abhaken`,
                     `Complete set ${focusSetIndex + 1}`,
                     `Oznacz serię ${focusSetIndex + 1} jako ukończoną`,
                   )}
-                  disabled={aborting || finishing}
-                  onPress={completeFocusedSet}
-                  style={({ pressed }) => ({
-                    width: "100%",
-                    marginTop: 20,
-                    minHeight: 58,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: ZAYMAX_DESIGN.radius.round,
-                    borderCurve: "continuous",
-                    backgroundColor: focusChecked
-                      ? ZAYMAX_DESIGN.colors.surfaceRaised
-                      : ZAYMAX_DESIGN.colors.action,
-                    opacity: aborting || finishing ? 0.4 : pressed ? 0.82 : 1,
-                  })}
-                >
-                  <Text
-                    style={{
-                      ...ZAYMAX_DESIGN.typography.button,
-                      fontSize: 17,
-                      color: focusChecked
-                        ? colors.foreground
-                        : ZAYMAX_DESIGN.colors.onAction,
-                    }}
-                  >
-                    {focusChecked
-                      ? t("Satz wieder öffnen", "Reopen set", "Otwórz serię ponownie")
-                      : t("Satz fertig", "Set done", "Seria gotowa")}
-                  </Text>
-                </MotionPressable>
+                  accessibilityHint={t(
+                    "Eine Sekunde halten, um den Satz zu bestätigen.",
+                    "Hold for one second to confirm the set.",
+                    "Przytrzymaj jedną sekundę, aby potwierdzić serię.",
+                  )}
+                  onComplete={completeFocusedSet}
+                />
 
                 <View
                   style={{

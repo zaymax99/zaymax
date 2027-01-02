@@ -357,6 +357,15 @@ function button(host: ScreenHost, text: string) {
   if (!node?.props.onPress) throw new Error(`Missing button: ${text}`);
   return node.props.onPress;
 }
+function completeFocusedSet(host: ScreenHost) {
+  const node = nodes(host.tree).find(
+    (item) => item.props.accessibilityRole === "checkbox",
+  );
+  const complete = node?.props.onComplete;
+  if (typeof complete !== "function")
+    throw new Error("Missing hold-to-complete control");
+  complete();
+}
 
 function restTimer(host: ScreenHost) {
   const timer = nodes(host.tree).find(
@@ -680,9 +689,7 @@ describe("Cardio workout lifecycle", () => {
     });
     const host = new ScreenHost();
     await host.settle();
-    nodes(host.tree).find(
-      (node) => node.props.accessibilityRole === "checkbox",
-    )!.props.onPress!();
+    completeFocusedSet(host);
     await host.settle();
     expect(cardio(host).exercise.id).toBe("run");
     cardio(host).onChange({ durationSeconds: 900 });
@@ -704,9 +711,7 @@ describe("Cardio workout lifecycle", () => {
     expect(restTimer(host).running).toBe(false);
     expect(readSession().restEndsAt).toBeUndefined();
     expect(readSession().restRemaining).toBe(0);
-    nodes(host.tree).find(
-      (node) => node.props.accessibilityRole === "checkbox",
-    )!.props.onPress!();
+    completeFocusedSet(host);
     button(host, "Workout beenden")();
     await host.settle();
     button(host, "Gut Genau richtig")();
