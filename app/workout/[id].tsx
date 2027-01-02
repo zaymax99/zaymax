@@ -16,6 +16,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Alert } from "@/lib/app-alert";
 import { GlassButton } from "@/components/glass-button";
+import { CardioFields } from "@/components/cardio-fields";
+import { isCardioExercise, validCardioValues } from "@/lib/cardio";
 import { MotionPressable } from "@/components/motion-pressable";
 import { softFadeIn } from "@/components/motion-presets";
 import { ScreenContainer } from "@/components/screen-container";
@@ -200,6 +202,21 @@ export default function WorkoutEditorScreen() {
   }
   async function save(completed = false) {
     if (savingRef.current || loadIssue || !viewActive.current) return;
+    if (
+      exercisesRef.current.some(
+        (item) => isCardioExercise(item) && !validCardioValues(item.cardio),
+      )
+    ) {
+      Alert.alert(
+        t("Cardio-Werte prüfen", "Check cardio values", "Sprawdź dane cardio"),
+        t(
+          "Bitte korrigiere die markierten Felder. Strecke, Tempo und Steigung sind optional.",
+          "Please correct the marked fields. Distance, speed and incline are optional.",
+          "Popraw zaznaczone pola. Dystans, prędkość i nachylenie są opcjonalne.",
+        ),
+      );
+      return;
+    }
     const valid = exercisesRef.current
       .map((item) =>
         applySetCountDraft(item, setCountDraftsRef.current[item.id]),
@@ -220,8 +237,9 @@ export default function WorkoutEditorScreen() {
     if (
       valid.some(
         (item) =>
-          item.sets < 1 ||
-          resizeRepsPerSet(item, item.sets).some((reps) => reps < 1),
+          !isCardioExercise(item) &&
+          (item.sets < 1 ||
+            resizeRepsPerSet(item, item.sets).some((reps) => reps < 1)),
       )
     ) {
       Alert.alert(
@@ -800,6 +818,62 @@ function ExerciseCard({
           ) : null}
         </View>
       </View>
+      <View
+        accessibilityRole="radiogroup"
+        style={{
+          flexDirection: "row",
+          gap: 4,
+          padding: 4,
+          marginBottom: 10,
+          borderRadius: ZAYMAX_DESIGN.radius.round,
+          borderCurve: "continuous",
+          backgroundColor: ZAYMAX_DESIGN.colors.surfaceSoft,
+        }}
+      >
+        {(["strength", "cardio"] as const).map((kind) => {
+          const selected = (exercise.kind ?? "strength") === kind;
+          return (
+            <MotionPressable
+              key={kind}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected, selected, disabled }}
+              disabled={disabled}
+              onPress={() => {
+                hapticSelection();
+                onChange({
+                  kind,
+                  ...(kind === "cardio" && !exercise.cardio
+                    ? { cardio: { durationSeconds: 0 } }
+                    : {}),
+                });
+              }}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: ZAYMAX_DESIGN.radius.round,
+                borderCurve: "continuous",
+                backgroundColor: selected
+                  ? ZAYMAX_DESIGN.colors.surfaceRaised
+                  : "transparent",
+              }}
+            >
+              <Text
+                style={{
+                  color: selected ? colors.foreground : colors.muted,
+                  fontSize: 15,
+                  fontWeight: selected ? "600" : "400",
+                }}
+              >
+                {kind === "cardio"
+                  ? "Cardio"
+                  : t("Kraft", "Strength", "Siłowe")}
+              </Text>
+            </MotionPressable>
+          );
+        })}
+      </View>
       <TextInput
         accessibilityLabel={t(
           `Übung ${index + 1}: Name`,
@@ -827,65 +901,90 @@ function ExerciseCard({
           fontWeight: "600",
         }}
       />
-      <View
-        style={{
-          width: 88,
-          marginTop: 12,
-          alignSelf: "flex-start",
-          flexShrink: 0,
-        }}
-      >
-        <NumberField
-          label={t("Sätze", "Sets", "Serie")}
-          value={setCountText}
-          onChange={onSetCountTextChange}
-          onCommit={onSetCountCommit}
-          colors={colors}
-          disabled={disabled}
-        />
-      </View>
-      <View
-        style={{
-          width: "100%",
-          marginTop: 12,
-          flexShrink: 0,
-        }}
-      >
-        {resizeRepsPerSet(exercise, exercise.sets).map((reps, setIndex) => (
-          <SetDetailRow
-            key={setIndex}
-            setNumber={setIndex + 1}
-            reps={reps}
-            weightKg={resizeWeightsPerSet(exercise, exercise.sets)[setIndex]}
-            unit={unit}
-            colors={colors}
+      {isCardioExercise(exercise) ? (
+        <>
+          <CardioFields
+            id={exercise.id}
+            planned
+            value={exercise.cardio ?? { durationSeconds: 0 }}
             disabled={disabled}
-            onRepsChange={(value) => {
-              onChange((current) => {
-                const repsPerSet = resizeRepsPerSet(current, current.sets);
-                if (setIndex >= repsPerSet.length) return {};
-                repsPerSet[setIndex] = normalizeEditorReps(value);
-                return { reps: repsPerSet[0] ?? 0, repsPerSet };
-              });
-            }}
-            onWeightChange={(value) => {
-              onChange((current) => {
-                const weightsPerSetKg = resizeWeightsPerSet(
-                  current,
-                  current.sets,
-                );
-                if (setIndex >= weightsPerSetKg.length) return {};
-                weightsPerSetKg[setIndex] =
-                  normalizeEditorWeightKg(value, unit) || null;
-                return {
-                  weightKg: weightsPerSetKg[0] ?? undefined,
-                  weightsPerSetKg,
-                };
-              });
-            }}
+            onChange={(patch) =>
+              onChange((current) => ({
+                cardio: { durationSeconds: 0, ...current.cardio, ...patch },
+              }))
+            }
           />
-        ))}
-      </View>
+          <Text style={{ color: colors.muted, fontSize: 13, marginTop: 10 }}>
+            {t(
+              "Ohne Zieldauer trainierst du mit der Stoppuhr. Strecke, Tempo und Steigung sind optional.",
+              "Without a target time, use the stopwatch. Distance, speed and incline are optional.",
+              "Bez docelowego czasu użyj stopera. Dystans, prędkość i nachylenie są opcjonalne.",
+            )}
+          </Text>
+        </>
+      ) : (
+        <>
+          <View
+            style={{
+              width: 88,
+              marginTop: 12,
+              alignSelf: "flex-start",
+              flexShrink: 0,
+            }}
+          >
+            <NumberField
+              label={t("Sätze", "Sets", "Serie")}
+              value={setCountText}
+              onChange={onSetCountTextChange}
+              onCommit={onSetCountCommit}
+              colors={colors}
+              disabled={disabled}
+            />
+          </View>
+          <View
+            style={{
+              width: "100%",
+              marginTop: 12,
+              flexShrink: 0,
+            }}
+          >
+            {resizeRepsPerSet(exercise, exercise.sets).map((reps, setIndex) => (
+              <SetDetailRow
+                key={setIndex}
+                setNumber={setIndex + 1}
+                reps={reps}
+                weightKg={resizeWeightsPerSet(exercise, exercise.sets)[setIndex]}
+                unit={unit}
+                colors={colors}
+                disabled={disabled}
+                onRepsChange={(value) => {
+                  onChange((current) => {
+                    const repsPerSet = resizeRepsPerSet(current, current.sets);
+                    if (setIndex >= repsPerSet.length) return {};
+                    repsPerSet[setIndex] = normalizeEditorReps(value);
+                    return { reps: repsPerSet[0] ?? 0, repsPerSet };
+                  });
+                }}
+                onWeightChange={(value) => {
+                  onChange((current) => {
+                    const weightsPerSetKg = resizeWeightsPerSet(
+                      current,
+                      current.sets,
+                    );
+                    if (setIndex >= weightsPerSetKg.length) return {};
+                    weightsPerSetKg[setIndex] =
+                      normalizeEditorWeightKg(value, unit) || null;
+                    return {
+                      weightKg: weightsPerSetKg[0] ?? undefined,
+                      weightsPerSetKg,
+                    };
+                  });
+                }}
+              />
+            ))}
+          </View>
+        </>
+      )}
     </Animated.View>
   );
 }

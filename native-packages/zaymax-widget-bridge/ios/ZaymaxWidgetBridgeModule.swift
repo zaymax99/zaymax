@@ -93,6 +93,7 @@ public final class ZaymaxWidgetBridgeModule: Module {
 
 private struct ZaymaxWorkoutActivityStatePayload: Decodable {
   let exerciseName: String
+  let exerciseKind: String?
   let setNumber: Int
   let setCount: Int
   let exerciseNumber: Int
@@ -159,6 +160,7 @@ private enum ZaymaxWorkoutActivityPayload {
   ) -> ZaymaxWorkoutActivityAttributes.ContentState {
     ZaymaxWorkoutActivityAttributes.ContentState(
       exerciseName: raw.exerciseName,
+      exerciseKind: raw.exerciseKind,
       setNumber: raw.setNumber,
       setCount: raw.setCount,
       exerciseNumber: raw.exerciseNumber,

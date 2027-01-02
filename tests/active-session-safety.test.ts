@@ -7,6 +7,10 @@ const activeSource = readFileSync(
   join(process.cwd(), "app", "workout", "active", "[id].tsx"),
   "utf8",
 );
+const holdCompleteSource = readFileSync(
+  join(process.cwd(), "components", "hold-complete-set-button.tsx"),
+  "utf8",
+);
 const homeSource = readFileSync(
   join(process.cwd(), "app", "(tabs)", "index.tsx"),
   "utf8",
@@ -67,15 +71,12 @@ describe("active workout session safety", () => {
   });
 
   it("retains at least 44-point touch targets for the focus set controls", () => {
-    // One large completion toggle for the focused set.
+    // One large hold-to-complete control for the focused set.
     expect(activeSource).toMatch(
-      /testID="active-complete-set"\s*pressFeel="emphasis"\s*accessibilityRole="checkbox"/,
+      /testID="active-complete-set"\s*accessibilityRole="checkbox"/,
     );
-    const complete = activeSource.slice(
-      activeSource.indexOf('testID="active-complete-set"'),
-      activeSource.indexOf('testID="active-complete-set"') + 900,
-    );
-    expect(complete).toMatch(/minHeight: (4[4-9]|[5-9]\d)/);
+    expect(holdCompleteSource).toMatch(/minHeight: (4[4-9]|[5-9]\d)/);
+    expect(holdCompleteSource).toContain("HOLD_COMPLETE_MS = 1000");
     // Quiet actions ("Satz entfernen", "Heute auslassen") and the +/- steppers.
     expect(activeSource).toMatch(
       /function QuietAction[\s\S]*?minHeight: 44,/,

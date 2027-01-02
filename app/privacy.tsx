@@ -138,8 +138,9 @@ export default function PrivacyScreen() {
         >
           <Bullet colors={colors}>
             {t(
-              "Workouts, Übungen, Sätze, Gewicht und Wiederholungen",
-              "Workouts, exercises, sets, weight and repetitions",
+              "Workouts, Übungen, Sätze, Gewicht und Wiederholungen sowie Cardio-Dauer, optionale Strecke, Tempo und Steigung",
+              "Workouts, exercises, sets, weight and repetitions, plus cardio duration, optional distance, speed and incline",
+              "Treningi, ćwiczenia, serie, ciężar i powtórzenia oraz czas cardio, opcjonalny dystans, prędkość i nachylenie",
             )}
           </Bullet>
           <Bullet colors={colors}>

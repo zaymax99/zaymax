@@ -31,6 +31,8 @@ export const TrainingStory = forwardRef<
 >(function TrainingStory({ data, language }, ref) {
   const copy = trainingStoryCopy(data, language);
   const hasPersonalBest = data.personalBestCount > 0;
+  const hasCardio = (data.cardioDurationSeconds ?? 0) > 0;
+  const cardioOnly = hasCardio && data.completedSets === 0;
   const [layoutWidth, setLayoutWidth] = useState(STORY_DESIGN_WIDTH);
   const scale = layoutWidth / STORY_DESIGN_WIDTH;
   const styles = useMemo(() => scaledStoryStyles(scale), [scale]);
@@ -80,18 +82,25 @@ export const TrainingStory = forwardRef<
         </Text>
       </View>
 
-      <View style={styles.statsRow}>
-        <StoryMetric
-          value={data.exerciseCount}
-          label={copy.exerciseLabel}
-          styles={styles}
-        />
-        <View style={styles.divider} />
-        <StoryMetric
-          value={data.completedSets}
-          label={copy.setLabel}
-          styles={styles}
-        />
+      <View>
+        <View style={styles.statsRow}>
+          <StoryMetric
+            value={data.exerciseCount}
+            label={copy.exerciseLabel}
+            styles={styles}
+          />
+          <View style={styles.divider} />
+          <StoryMetric
+            value={cardioOnly ? copy.cardioMinutes : data.completedSets}
+            label={cardioOnly ? copy.cardioLabel : copy.setLabel}
+            styles={styles}
+          />
+        </View>
+        {hasCardio ? (
+          <Text allowFontScaling={false} style={styles.cardioSummary}>
+            {copy.cardioSummary}
+          </Text>
+        ) : null}
       </View>
 
       <View>
@@ -109,7 +118,9 @@ export const TrainingStory = forwardRef<
             <View style={styles.bestDot} />
           )}
           <Text allowFontScaling={false} style={styles.bestText}>
-            {data.personalBestCount} {copy.bestLabel}
+            {cardioOnly ? null : data.personalBestCount}
+            {cardioOnly ? null : " "}
+            {cardioOnly ? copy.cardioCompleteLabel : copy.bestLabel}
           </Text>
         </View>
         {data.skippedExerciseCount > 0 ? (
@@ -128,7 +139,7 @@ function StoryMetric({
   label,
   styles,
 }: {
-  value: number;
+  value: number | string;
   label: string;
   styles: typeof baseStyles;
 }) {
@@ -263,6 +274,14 @@ const baseStyles = StyleSheet.create({
     width: 1,
     height: 42,
     backgroundColor: ZAYMAX_DESIGN.colors.border,
+  },
+  cardioSummary: {
+    marginTop: 9,
+    color: ZAYMAX_DESIGN.colors.muted,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: "500",
+    textAlign: "center",
   },
   bestCard: {
     minHeight: 48,
